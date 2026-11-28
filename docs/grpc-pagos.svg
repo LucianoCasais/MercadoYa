@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Arial, sans-serif">
+<title id="t">MercadoYa: cobro por gRPC entre el worker y el servicio de pagos</title>
+<desc id="d">El worker obtiene un token de servicio de Keycloak con client credentials y llama a Payments.ChargeOrder por gRPC sobre HTTP/2, con el token y el X-Correlation-Id como metadata. La llamada pasa por Polly: reintentos, circuit breaker y timeout de 5 segundos por intento. El servicio de pagos valida el token, traduce la request y PaymentProcessor cobra de forma idempotente por OrderId, guardando el resultado en PaymentRecord de la base payments.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b5ca8"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d4f"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c8102e"/></marker>
+</defs>
+<rect width="1240" height="700" fill="#ffffff"/>
+<text x="24" y="34" font-size="17" font-weight="700" fill="#1d1d1b" text-anchor="start">MercadoYa · Cobro por gRPC (worker → payments)</text>
+<text x="24" y="54" font-size="12" font-weight="400" fill="#5b5b55" text-anchor="start">Contrato: contracts/payments.proto · servicio payments.v1.Payments · rpc ChargeOrder(order_id, amount_cents) → (status, reason)</text>
+<rect x="430" y="76" width="380" height="74" rx="10" fill="#e8f0fb" stroke="#2b5ca8" stroke-width="1.5"/>
+<text x="620.0" y="99.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">Keycloak · realm mercadoya</text>
+<text x="620.0" y="116.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">client orders-worker (client credentials)</text>
+<text x="620.0" y="133.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">claves de firma (JWKS)</text>
+<rect x="16" y="180" width="470" height="400" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="28" y="199" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">worker (MercadoYa.Worker, 2 réplicas)</text>
+<rect x="36" y="210" width="430" height="52" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="251.0" y="231.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">OrderSagaProcessor</text>
+<text x="251.0" y="248.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">paso 3 de la SAGA: cobrar el pedido</text>
+<rect x="36" y="284" width="430" height="118" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="251.0" y="312.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">ResilientPaymentGateway (Polly)</text>
+<text x="251.0" y="329.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">1. reintentos: 3, backoff exponencial + jitter (~0,5 · 1 · 2 s)</text>
+<text x="251.0" y="346.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">2. circuit breaker: abre con 50 % de fallas (mín. 5 en 30 s) por 30 s</text>
+<text x="251.0" y="363.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">3. timeout: 5 s por intento</text>
+<text x="251.0" y="380.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">solo reintenta lo transitorio</text>
+<rect x="36" y="424" width="430" height="70" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="251.0" y="445.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">GrpcPaymentGateway (Grpc.Net.Client)</text>
+<text x="251.0" y="462.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">metadata: authorization: Bearer &lt;token&gt;</text>
+<text x="251.0" y="479.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">x-correlation-id (CorrelationIdHandler)</text>
+<rect x="36" y="512" width="430" height="52" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5"/>
+<text x="251.0" y="533.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">ServiceTokenProvider</text>
+<text x="251.0" y="550.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">token en caché hasta 30 s antes de vencer</text>
+<polyline points="251,262 251,284" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="251,402 251,424" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="251,512 251,494" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="560" y="180" width="664" height="400" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="572" y="199" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">payments (MercadoYa.Payments)</text>
+<rect x="580" y="210" width="310" height="84" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="735.0" y="238.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">Kestrel HTTP/2</text>
+<text x="735.0" y="255.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">gRPC: :5003 local · :8081 en Docker</text>
+<text x="735.0" y="272.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">health HTTP/1.1: :5004 local · :8080 Docker</text>
+<rect x="580" y="316" width="310" height="84" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="735.0" y="344.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">Autenticación JWT</text>
+<text x="735.0" y="361.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">firma (JWKS), issuer, audience</text>
+<text x="735.0" y="378.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">policy Worker: azp = orders-worker</text>
+<rect x="580" y="422" width="310" height="72" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="735.0" y="444.5" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">PaymentsService</text>
+<text x="735.0" y="461.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">valida order_id (GUID) y amount_cents &gt; 0</text>
+<text x="735.0" y="478.5" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">traduce errores a códigos gRPC</text>
+<rect x="580" y="512" width="310" height="52" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="735.0" y="533.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">PaymentProcessor</text>
+<text x="735.0" y="550.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">idempotente por OrderId · regla del 999</text>
+<polyline points="735,294 735,316" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="735,400 735,422" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="735,494 735,512" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="930" y="470" width="274" height="94" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="1067.0" y="495.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">BD payments</text>
+<text x="1067.0" y="512.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">PaymentRecord</text>
+<text x="1067.0" y="529.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">UQ OrderId: un cobro por pedido</text>
+<text x="1067.0" y="546.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">Status Aprobado · Rechazado</text>
+<polyline points="890,538 930,538" fill="none" stroke="#2e7d4f" stroke-width="1.5" marker-end="url(#ag)"/>
+<rect x="930" y="210" width="274" height="240" rx="10" fill="#ffffff" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="942" y="232" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start">Respuesta y qué hace el worker</text>
+<text x="942" y="256" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">APROBADO</text>
+<text x="1192" y="256" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">pedido Confirmado</text>
+<text x="942" y="276" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">RECHAZADO</text>
+<text x="1192" y="276" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">Rechazado (PagoFallido)</text>
+<text x="942" y="296" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace"></text>
+<text x="1192" y="296" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end"></text>
+<text x="942" y="316" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">UNAVAILABLE, DEADLINE_</text>
+<text x="1192" y="316" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">transitorio: Polly</text>
+<text x="942" y="336" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">EXCEEDED, INTERNAL…</text>
+<text x="1192" y="336" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">reintenta y cuenta</text>
+<text x="942" y="356" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace"></text>
+<text x="1192" y="356" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">para el breaker</text>
+<text x="942" y="376" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">INVALID_ARGUMENT,</text>
+<text x="1192" y="376" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">no se reintenta:</text>
+<text x="942" y="396" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">FAILED_PRECONDITION,</text>
+<text x="1192" y="396" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">Rechazado</text>
+<text x="942" y="416" font-size="10.5" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">UNAUTHENTICATED…</text>
+<text x="1192" y="416" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="end">(PagoNoDisponible)</text>
+<polyline points="466,459 520,459 520,252 580,252" fill="none" stroke="#c8102e" stroke-width="2" marker-end="url(#ar)"/>
+<text x="492" y="206" font-size="1" font-weight="400" fill="#1d1d1b" text-anchor="start"></text>
+<rect x="486" y="300" width="70" height="46" rx="6" fill="#ffffff" stroke="#c8102e" stroke-width="1"/>
+<text x="521" y="318" font-size="11" font-weight="700" fill="#c8102e" text-anchor="middle">gRPC</text>
+<text x="521" y="334" font-size="10.5" font-weight="400" fill="#c8102e" text-anchor="middle">HTTP/2</text>
+<polyline points="150,562 150,600 20,600 8,600 8,113 430,113" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)"/>
+<text x="170" y="616" font-size="11" font-weight="400" fill="#2b5ca8" text-anchor="start">1. token de servicio (client credentials, cada ~5 min)</text>
+<polyline points="810,113 1000,113 1000,170 850,170 850,316" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
+<text x="1008" y="118" font-size="11" font-weight="400" fill="#2b5ca8" text-anchor="start">2. claves para validar la firma (JWKS)</text>
+<rect x="16" y="632" width="1208" height="56" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="30" y="654" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">Idempotencia: si el worker reintenta o el mensaje llega dos veces, payments devuelve el resultado guardado sin cobrar de nuevo (mismo importe) o responde FAILED_PRECONDITION (otro importe).</text>
+<text x="30" y="674" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">Cobro simulado (el acta excluye pasarelas reales): se rechaza el importe cuyo resto por 1000 da 999 centavos, por ejemplo $ 9,99.</text>
+</svg>

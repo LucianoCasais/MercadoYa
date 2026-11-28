@@ -1,8 +1,8 @@
 # MercadoYa — Diagrama general de arquitectura
 
-> **Estado:** propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega 14/12/2026, 120 h). Todavía no está implementada.
+> **Estado:** implementado (revisado el 29/11/2026). Nació como propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega 14/12/2026, 120 h); el 29/11 se corrigió lo que cambió en la implementación (migraciones, mega menú y healthchecks).
 > **Cambios v2:** categorías jerárquicas y filtro por `categoryId`; `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
-> **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) · carpeta `contracts/` (contratos congelados el día 1).
+> **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) · [`catalogo-er.md`](./catalogo-er.md) · [`grpc-pagos.md`](./grpc-pagos.md) · [`keycloak.md`](./keycloak.md) · carpeta `contracts/` (contratos congelados el día 1).
 
 ## 1. Diagrama
 
@@ -40,7 +40,7 @@
 
 | Módulo | Esquema | Responsabilidad principal | Dueño |
 |---|---|---|---|
-| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, filtro por categoría (con descendientes), paginación, detalle y ABM (baja lógica). Alimenta el mega menú de la web | A |
+| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, filtro por categoría (con descendientes), paginación, detalle y ABM (baja lógica). La web no usa el filtro por categoría: el acta deja fuera los filtros por categoría en el catálogo | A |
 | **Inventario** | `catalogo` | Stock, movimientos (`StockMovement`) y reservas (`StockReservation`) con operaciones atómicas e idempotentes | A |
 | **Pedidos** | `pedidos` | Creación del pedido, máquina de estados, consulta por cliente y administración | B |
 
@@ -84,7 +84,7 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 
 ## 7. Datos
 
-- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem). Cada módulo tiene su propio `DbContext` y sus migraciones.
+- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem). Cada módulo tiene su propio `DbContext`. No hay migraciones: los scripts de `infra/postgres/init/` son la fuente de verdad del esquema (detalle en [`catalogo-er.md`](./catalogo-er.md)).
 - **BD `payments`:** `PaymentRecord` con `OrderId` único. Es propiedad exclusiva del servicio de pagos (*base de datos por servicio*).
 - Importes en centavos (`long`).
 - **Consistencia:** el stock es consistente (se resuelve con una transacción en la base de datos). El resultado final del pedido es **eventualmente consistente**: entre el `202 Accepted` y el estado final hay una ventana asíncrona. Detalle en [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md).
@@ -109,7 +109,7 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 
 ## 10. Observabilidad
 
-- Health checks: `/health/live` y `/health/ready` en `api` y `payments`; healthchecks de Docker en todos los contenedores.
+- Health checks: `/health/live` y `/health/ready` en `api` y `payments`; healthchecks de Docker en postgres, keycloak, rabbitmq, api y payments (worker y web no tienen).
 - Logs estructurados con Serilog.
 - `X-Correlation-Id` viaja de punta a punta: HTTP → header del mensaje de RabbitMQ → metadata gRPC.
 

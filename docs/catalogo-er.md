@@ -1,0 +1,87 @@
+# MercadoYa — ER del catálogo (esquema `catalogo`)
+
+> **Estado:** implementado. La fuente de verdad es [`infra/postgres/init/02-mercadoya-schema.sql`](../infra/postgres/init/02-mercadoya-schema.sql) (no hay migraciones: un cambio de esquema exige `docker compose down -v`).
+> **Documentos relacionados:** [`arquitectura-general.md`](./arquitectura-general.md) · [`consistencia-eventual.md`](./consistencia-eventual.md) · [`verificacion.md`](./verificacion.md)
+
+## 1. Diagrama
+
+![ER del esquema catalogo](./catalogo-er.svg)
+
+**Cómo leerlo**
+
+- **Línea continua:** clave foránea; la base garantiza la relación.
+- **Línea punteada:** referencia por id entre módulos, sin clave foránea. Los pedidos viven en otro esquema (`pedidos`) y en otro módulo.
+- **Cardinalidad:** va en cada extremo (`1`, `0..1`, `N`). El nombre de la relación va en cursiva, leído desde la tabla referenciada: *Category clasifica Product*.
+
+## 2. Tablas y dueño
+
+| Tabla | Módulo dueño | Qué guarda |
+|---|---|---|
+| `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` |
+| `Product` | Catálogo | Productos a la venta: precio en centavos, stock actual y baja lógica |
+| `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría |
+| `StockReservation` | Inventario | Stock descontado para un pedido, que se puede devolver si el pedido no se concreta |
+
+Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `DbContext` (`CatalogoDbContext` e `InventarioDbContext`). Pedidos nunca consulta estas tablas: pide el stock por la API interna (`/internal/v1/stock/**`) y guarda en sus líneas el nombre y el precio congelados.
+
+## 3. Decisiones de diseño
+
+| Decisión | Por qué |
+|---|---|
+| Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. `GET /api/v1/products?categoryId=` incluye todos los descendientes (`CategoryTree.DescendantIds`). La web no filtra por categoría porque el acta lo deja fuera; la API conserva el parámetro |
+| `UNIQUE (COALESCE(ParentId, 0), Name)` | Evita dos categorías hermanas con el mismo nombre. El `COALESCE` es necesario para las raíces: en un `UNIQUE` común, dos `NULL` no chocan y se podrían repetir |
+| Importes en centavos (`bigint`) | Sin errores de redondeo: $ 4.800,00 se guarda como 480000 |
+| `CHECK (Stock >= 0)` | La base nunca acepta stock negativo, aunque falle la lógica de la API. Respalda la reserva atómica |
+| Baja lógica (`Active = false`) | El producto deja de verse en la tienda (el detalle da 404), pero los pedidos que lo incluyen siguen intactos y se puede reactivar |
+| Concurrencia optimista con `xmin` | Si dos admins editan el mismo producto a la vez, el segundo recibe 409 en lugar de pisar el cambio del primero. `xmin` es una columna de sistema de PostgreSQL: no hay que agregarla al esquema |
+| Stock solo con delta | El ajuste del admin suma o resta (`delta`), nunca escribe un valor absoluto: así no pisa ventas que ocurran al mismo tiempo |
+
+## 4. Cómo cambia el stock
+
+Toda operación que toca el stock es **atómica**: ocurre dentro de una sola transacción o de una sola sentencia. Además, siempre deja un `StockMovement`.
+
+| Operación | Quién la dispara | Qué hace en la base | Motivo del movimiento |
+|---|---|---|---|
+| Alta de producto | Admin (`POST /api/v1/admin/products`) | `INSERT` del producto y del movimiento en la misma transacción (sin movimiento si el stock inicial es 0) | `Inicial` (+stock) |
+| Reserva | Worker (`POST /internal/v1/stock/reservations`) | Por cada producto, en orden fijo de id para evitar deadlocks: `UPDATE Product SET Stock = Stock - n WHERE Id = … AND Active AND Stock >= n`. Si algún producto no alcanza, se deshace todo. Si alcanza, inserta una `StockReservation` (`Reservada`) por producto | `Venta` (−n) |
+| Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas de `Reservada` a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos | `Liberacion` (+n) |
+| Ajuste | Admin (`PATCH /api/v1/admin/products/{id}/stock`) | `UPDATE … SET Stock = Stock + delta WHERE … AND Stock + delta >= 0`, más el movimiento, en la misma transacción. Si quedaría negativo: 409 | `Ajuste` (±delta) |
+| Baja / reactivación | Admin | Solo cambia `Active`: el stock no se toca | — |
+
+- **Idempotencia:**
+  - **Reserva:** repetir la del mismo pedido no descuenta dos veces, gracias a la clave primaria `(OrderId, ProductId)` y a la consulta previa.
+  - **Liberación:** repetirla tampoco devuelve el stock dos veces, aunque la cancelación del admin y la compensación del worker lleguen juntas.
+- **Caché:** cada cambio de stock confirmado invalida la caché del catálogo (`ICatalogChangeNotifier`), así la tienda no muestra stock viejo. La caché vence igual a los 60 s, como red de seguridad.
+- **`Cancelacion`:** el `CHECK` lo admite, pero hoy la cancelación del admin queda registrada como `Liberacion`, porque el endpoint interno de liberación usa siempre ese motivo. Es un pendiente del módulo Pedidos: hasta corregirlo, el historial no distingue un rechazo de una cancelación.
+
+## 5. Índices
+
+| Índice | Para qué |
+|---|---|
+| `ix_product_name_lower` (`lower(Name)`) | Se creó para buscar por nombre sin distinguir mayúsculas. Hoy no lo usa ninguna consulta (ver el párrafo de abajo) |
+| `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos, que son los que lista la tienda por categoría |
+| `ix_stockmovement_product` (`ProductId, CreatedAt DESC`) | Historial de un producto, del más nuevo al más viejo |
+| `ix_category_parent` (`ParentId`) | Hijas de una categoría |
+| `ux_category_parent_name` | La unicidad de la sección 3 |
+
+La búsqueda de la tienda es por "contiene" y desde el 26/11 ignora tildes: `translate(lower(Name), 'áéí…', 'aei…') LIKE '%texto%'`. Ningún índice B-tree acelera un `LIKE` que empieza con `%`. Con 24 productos no importa; a escala se usaría un índice de trigramas (`pg_trgm`) sobre esa expresión.
+
+## 6. Consultas útiles
+
+```sql
+-- Historial de stock de un producto
+SELECT "CreatedAt", "Delta", "Reason", "OrderId"
+FROM catalogo."StockMovement" WHERE "ProductId" = 1 ORDER BY "CreatedAt" DESC;
+
+-- Reservas de un pedido y si se devolvieron
+SELECT "ProductId", "Quantity", "Status" FROM catalogo."StockReservation" WHERE "OrderId" = '<id del pedido>';
+
+-- Árbol de categorías (raíz › subcategoría › hoja)
+SELECT r."Name" AS raiz, s."Name" AS subcategoria, h."Name" AS hoja
+FROM catalogo."Category" r
+JOIN catalogo."Category" s ON s."ParentId" = r."Id"
+JOIN catalogo."Category" h ON h."ParentId" = s."Id"
+WHERE r."ParentId" IS NULL ORDER BY 1, 2, 3;
+```
+
+Para conectarse: `docker compose exec postgres psql -U mercadoya -d mercadoya`.
