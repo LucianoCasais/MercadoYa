@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 820" width="1260" height="820" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Arial, sans-serif">
+<title id="t">MercadoYa: modelo entidad-relación del esquema catalogo</title>
+<desc id="d">Esquema catalogo de la base mercadoya con cuatro tablas: Category (árbol con ParentId), Product, StockMovement y StockReservation, con sus columnas, claves, restricciones e índices. Product pertenece a una Category. Cada cambio de stock registra un StockMovement y cada reserva de un pedido una StockReservation por producto. StockMovement.OrderId y StockReservation.OrderId referencian a pedidos.Order solo por id, sin clave foránea.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b5ca8"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d4f"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c8102e"/></marker>
+</defs>
+<rect width="1260" height="820" fill="#ffffff"/>
+<text x="24" y="34" font-size="17" font-weight="700" fill="#1d1d1b" text-anchor="start">MercadoYa · ER del catálogo (esquema catalogo)</text>
+<text x="24" y="54" font-size="12" font-weight="400" fill="#5b5b55" text-anchor="start">BD mercadoya · 4 tablas de los módulos Catálogo e Inventario · fuente de verdad: infra/postgres/init/02-mercadoya-schema.sql</text>
+<rect x="16" y="70" width="950" height="640" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="28" y="89" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">BD mercadoya · esquema catalogo</text>
+<rect x="36" y="100" width="420" height="154" rx="10" fill="#ffffff" stroke="#c8102e" stroke-width="1.5"/>
+<rect x="36" y="100" width="420" height="30" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="48" y="120" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Category</text>
+<text x="446" y="120" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="end">módulo Catálogo</text>
+<text x="46" y="145" font-size="10" font-weight="700" fill="#c8102e" text-anchor="start">PK</text>
+<text x="88" y="145" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Id</text>
+<text x="208" y="145" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="304" y="145" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">identity</text>
+<line x1="44" y1="151" x2="448" y2="151" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="166" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Name</text>
+<text x="208" y="166" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(80)</text>
+<text x="304" y="166" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">obligatorio</text>
+<line x1="44" y1="172" x2="448" y2="172" stroke="#eeeeea" stroke-width="1"/>
+<text x="46" y="187" font-size="10" font-weight="700" fill="#c8102e" text-anchor="start">FK</text>
+<text x="88" y="187" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ParentId</text>
+<text x="208" y="187" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="304" y="187" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">→ Category.Id · nulo = raíz</text>
+<line x1="36" y1="197" x2="456" y2="197" stroke="#c8102e" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="46" y="209" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">UQ (COALESCE(ParentId, 0), Name): sin nombres repetidos entre hermanas,</text>
+<text x="46" y="226" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">    tampoco entre raíces (en un UNIQUE común, los NULL no chocan)</text>
+<text x="46" y="243" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">CHECK ParentId &lt;&gt; Id · IX ParentId</text>
+<rect x="36" y="340" width="420" height="263" rx="10" fill="#ffffff" stroke="#c8102e" stroke-width="1.5"/>
+<rect x="36" y="340" width="420" height="30" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="48" y="360" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Product</text>
+<text x="446" y="360" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="end">módulo Catálogo</text>
+<text x="46" y="385" font-size="10" font-weight="700" fill="#c8102e" text-anchor="start">PK</text>
+<text x="88" y="385" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Id</text>
+<text x="208" y="385" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="304" y="385" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">identity</text>
+<line x1="44" y1="391" x2="448" y2="391" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="406" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Name</text>
+<text x="208" y="406" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(150)</text>
+<text x="304" y="406" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">no vacío (API)</text>
+<line x1="44" y1="412" x2="448" y2="412" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="427" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Description</text>
+<text x="208" y="427" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">text</text>
+<text x="304" y="427" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default '' · ≤ 2000 (API)</text>
+<line x1="44" y1="433" x2="448" y2="433" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="448" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">PriceCents</text>
+<text x="208" y="448" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">bigint</text>
+<text x="304" y="448" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK &gt; 0 · centavos</text>
+<line x1="44" y1="454" x2="448" y2="454" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="469" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Stock</text>
+<text x="208" y="469" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="304" y="469" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK &gt;= 0</text>
+<line x1="44" y1="475" x2="448" y2="475" stroke="#eeeeea" stroke-width="1"/>
+<text x="46" y="490" font-size="10" font-weight="700" fill="#c8102e" text-anchor="start">FK</text>
+<text x="88" y="490" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">CategoryId</text>
+<text x="208" y="490" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="304" y="490" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">→ Category.Id</text>
+<line x1="44" y1="496" x2="448" y2="496" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="511" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ImageUrl</text>
+<text x="208" y="511" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(500)</text>
+<text x="304" y="511" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">nulo · http/https (API)</text>
+<line x1="44" y1="517" x2="448" y2="517" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="532" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Active</text>
+<text x="208" y="532" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">boolean</text>
+<text x="304" y="532" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default true · baja lógica</text>
+<line x1="44" y1="538" x2="448" y2="538" stroke="#eeeeea" stroke-width="1"/>
+<text x="88" y="553" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">xmin</text>
+<text x="208" y="553" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">(sistema)</text>
+<text x="304" y="553" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">concurrencia optimista (EF)</text>
+<line x1="36" y1="563" x2="456" y2="563" stroke="#c8102e" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="46" y="575" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">IX lower(Name) · IX CategoryId WHERE Active (parcial)</text>
+<text x="46" y="592" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">Búsqueda: translate(lower(Name)) contiene el texto (sin tildes)</text>
+<rect x="540" y="100" width="410" height="200" rx="10" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<rect x="540" y="100" width="410" height="30" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="552" y="120" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">StockMovement</text>
+<text x="940" y="120" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="end">módulo Inventario</text>
+<text x="550" y="145" font-size="10" font-weight="700" fill="#2e7d4f" text-anchor="start">PK</text>
+<text x="592" y="145" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Id</text>
+<text x="712" y="145" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">bigint</text>
+<text x="808" y="145" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">identity</text>
+<line x1="548" y1="151" x2="942" y2="151" stroke="#eeeeea" stroke-width="1"/>
+<text x="550" y="166" font-size="10" font-weight="700" fill="#2e7d4f" text-anchor="start">FK</text>
+<text x="592" y="166" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ProductId</text>
+<text x="712" y="166" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="808" y="166" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">→ Product.Id</text>
+<line x1="548" y1="172" x2="942" y2="172" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="187" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Delta</text>
+<text x="712" y="187" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="808" y="187" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK &lt;&gt; 0 (+ entra, − sale)</text>
+<line x1="548" y1="193" x2="942" y2="193" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="208" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Reason</text>
+<text x="712" y="208" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(20)</text>
+<text x="808" y="208" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">ver motivos abajo</text>
+<line x1="548" y1="214" x2="942" y2="214" stroke="#eeeeea" stroke-width="1"/>
+<text x="550" y="229" font-size="10" font-weight="700" fill="#2e7d4f" text-anchor="start">ref</text>
+<text x="592" y="229" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">OrderId</text>
+<text x="712" y="229" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">uuid</text>
+<text x="808" y="229" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">nulo · pedido que lo originó</text>
+<line x1="548" y1="235" x2="942" y2="235" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="250" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">CreatedAt</text>
+<text x="712" y="250" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">timestamptz</text>
+<text x="808" y="250" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default now()</text>
+<line x1="540" y1="260" x2="950" y2="260" stroke="#2e7d4f" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="550" y="272" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">Reason: Inicial · Ajuste · Venta · Liberacion · Cancelacion</text>
+<text x="550" y="289" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">IX (ProductId, CreatedAt DESC): historial del producto</text>
+<rect x="540" y="400" width="410" height="179" rx="10" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<rect x="540" y="400" width="410" height="30" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="552" y="420" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">StockReservation</text>
+<text x="940" y="420" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="end">módulo Inventario</text>
+<text x="550" y="445" font-size="10" font-weight="700" fill="#2e7d4f" text-anchor="start">PK ref</text>
+<text x="592" y="445" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">OrderId</text>
+<text x="712" y="445" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">uuid</text>
+<text x="808" y="445" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">pedido que reserva</text>
+<line x1="548" y1="451" x2="942" y2="451" stroke="#eeeeea" stroke-width="1"/>
+<text x="550" y="466" font-size="10" font-weight="700" fill="#2e7d4f" text-anchor="start">PK FK</text>
+<text x="592" y="466" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ProductId</text>
+<text x="712" y="466" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="808" y="466" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">→ Product.Id</text>
+<line x1="548" y1="472" x2="942" y2="472" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="487" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Quantity</text>
+<text x="712" y="487" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
+<text x="808" y="487" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK &gt; 0</text>
+<line x1="548" y1="493" x2="942" y2="493" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="508" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Status</text>
+<text x="712" y="508" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(10)</text>
+<text x="808" y="508" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">Reservada · Liberada</text>
+<line x1="548" y1="514" x2="942" y2="514" stroke="#eeeeea" stroke-width="1"/>
+<text x="592" y="529" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">CreatedAt</text>
+<text x="712" y="529" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">timestamptz</text>
+<text x="808" y="529" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default now()</text>
+<line x1="540" y1="539" x2="950" y2="539" stroke="#2e7d4f" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="550" y="551" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">PK (OrderId, ProductId): reservar dos veces el mismo pedido</text>
+<text x="550" y="568" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">    no descuenta dos veces (idempotencia)</text>
+<rect x="996" y="70" width="248" height="190" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="1008" y="89" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">BD mercadoya · esquema pedidos</text>
+<rect x="1012" y="110" width="216" height="99" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="1012" y="110" width="216" height="30" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="1024" y="130" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Order</text>
+<text x="1022" y="155" font-size="10" font-weight="700" fill="#555555" text-anchor="start">PK</text>
+<text x="1064" y="155" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Id</text>
+<text x="1130" y="155" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">uuid</text>
+<line x1="1020" y1="161" x2="1220" y2="161" stroke="#eeeeea" stroke-width="1"/>
+<text x="1064" y="176" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Status</text>
+<text x="1130" y="176" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(12)</text>
+<line x1="1012" y1="186" x2="1228" y2="186" stroke="#555555" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="1022" y="198" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">solo se referencia por id</text>
+<polyline points="456,183 478,183 478,141 456,141" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="484" y="166" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">agrupa</text>
+<text x="460" y="136" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">0..1</text>
+<text x="460" y="197" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<polyline points="150,254 150,340" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="160" y="270" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">1</text>
+<text x="160" y="334" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<text x="160" y="301.0" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">clasifica</text>
+<polyline points="456,381 512,381 512,162 540,162" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="462" y="376" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">1</text>
+<text x="526" y="157" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<text x="462" y="357" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">registra</text>
+<polyline points="456,465 524,465 524,462 540,462" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="462" y="460" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">1</text>
+<text x="528" y="457" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<text x="462" y="481" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">se reserva en</text>
+<polyline points="950,225 980,225 980,151 1012,151" fill="none" stroke="#333333" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="954" y="220" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<text x="986" y="146" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">0..1</text>
+<text x="954" y="241" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">origina</text>
+<polyline points="950,441 1120,441 1120,209" fill="none" stroke="#333333" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="954" y="436" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
+<text x="1126" y="225" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">1</text>
+<text x="1040" y="435" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">reserva</text>
+<rect x="540" y="600" width="410" height="96" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="552" y="621" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start">Árbol de categorías del seed (03-seed.sql)</text>
+<text x="552" y="642" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">6 raíces (Almacén, Bebidas…) → 24 subcategorías → 96 hojas;</text>
+<text x="552" y="660" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">los 24 productos de prueba apuntan a hojas.</text>
+<text x="552" y="678" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">GET /api/v1/categories devuelve la lista plana con parentId.</text>
+<rect x="16" y="726" width="1228" height="80" rx="10" fill="#ffffff" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="30" y="748" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start">Referencias</text>
+<text x="30" y="770" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">PK clave primaria · FK clave foránea · ref referencia por id, sin FK · UQ único · IX índice · (API) lo valida la API, no la base</text>
+<polyline points="30,790 80,790" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="90" y="794" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">clave foránea (la base garantiza la relación)</text>
+<polyline points="400,790 450,790" fill="none" stroke="#333333" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="460" y="794" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">referencia por id entre módulos (sin FK)</text>
+<text x="760" y="794" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">1, 0..1, N: cardinalidad · en cursiva, el nombre de la relación</text>
+</svg>

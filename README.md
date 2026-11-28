@@ -12,30 +12,80 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/secuencia-checkout-saga.md`](docs/secuencia-checkout-saga.md) | SAGA del checkout: pasos, compensaciones y diagramas de secuencia |
 | [`docs/consistencia-eventual.md`](docs/consistencia-eventual.md) | Qué es consistente, la zona de consistencia eventual y sus garantías |
 | [`docs/mensajeria.md`](docs/mensajeria.md) | RabbitMQ: topología, mensaje, reintentos y cola de mensajes muertos |
+| [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
+| [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
+| [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
 | [`docs/pruebas-de-fallo.md`](docs/pruebas-de-fallo.md) | Pruebas automáticas y manuales de caídas y concurrencia |
 | [`docs/verificacion.md`](docs/verificacion.md) | Verificación de los indicadores del acta |
 | [`docs/manual-de-usuario.md`](docs/manual-de-usuario.md) | Guía de uso para clientes y administradores |
 
-## Levantar el sistema
+## Arranque
+
+### Requisitos
+
+| Qué | Para qué |
+|---|---|
+| **Docker Desktop** (Windows o macOS) o Docker Engine con Compose v2 | Levantar todo el sistema. Es lo único obligatorio |
+| ~1 GB de RAM libre para los contenedores y ~5 GB de disco | Medido el 29/11: los 8 contenedores usan 0,8 GB (Keycloak, 460 MB). El disco es para las imágenes y la caché de build |
+| Puertos libres: 3000, 5001, 5003, 5432, 5672, 8081 y 15672 | Web, API, gRPC de pagos, PostgreSQL, RabbitMQ, Keycloak y consola de RabbitMQ |
+| Opcional: .NET 10 SDK, Node 22 o superior y Python 3 | Tests (`dotnet test`), correr la web o la API fuera de Docker y los scripts de `tests/e2e/` |
+
+### Levantar el sistema
 
 ```bash
-cp .env.example .env
+git clone https://github.com/LucianoCasais/MercadoYa.git
+cd MercadoYa
+cp .env.example .env           # en PowerShell: Copy-Item .env.example .env
 docker compose up -d --build   # infraestructura + api, payments, 2 réplicas del worker y web
 docker compose ps              # esperar a que todo figure healthy (Keycloak es el más lento)
 ```
 
-La primera vez tarda unos minutos (restauración de paquetes y build de Angular). La tienda queda en http://localhost:3000.
+- **Primera vez:** tarda unos minutos, porque descarga las imágenes y compila .NET y Angular.
+- **Las siguientes:** alrededor de un minuto (medido: 63 a 73 s).
+- **`.env`:** es opcional; si no existe, se usan los mismos valores de desarrollo.
+
+Al terminar, la tienda queda en http://localhost:3000. Para entrar, los usuarios de prueba son `cliente@mercadoya.local` / `Cliente123!` (compra) y `admin@mercadoya.local` / `Admin123!` (panel de administración).
 
 | Servicio | URL | Acceso de desarrollo |
 |---|---|---|
-| Web (Angular + nginx) | http://localhost:3000 | Usuarios de prueba (abajo) |
+| Web (Angular + nginx) | http://localhost:3000 | Usuarios de prueba (arriba) |
 | API (Swagger) | http://localhost:5001/swagger | Token de Keycloak |
 | Keycloak (consola) | http://localhost:8081 | `admin` / `admin_dev` |
 | RabbitMQ (consola) | http://localhost:15672 | `mercadoya` / `mercadoya_dev` |
 | PostgreSQL | `localhost:5432` | `mercadoya` / `mercadoya_dev` |
 | Payments (gRPC) | `localhost:5003` | Token de servicio de `orders-worker` |
 
-El checkout es asíncrono por defecto (la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA). Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`.
+El checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`.
+
+### Comprobar que anda
+
+```bash
+docker compose ps                                  # postgres, keycloak, rabbitmq, api y payments en (healthy); worker y web en Up
+curl http://localhost:5001/health/ready            # {"status":"Healthy", ...}
+python tests/e2e/checklist_e2e.py                  # 31 comprobaciones de punta a punta (deja datos de prueba)
+python tests/e2e/verificar_permisos.py             # 401/403 en todos los endpoints de admin (no modifica datos)
+```
+
+### Comandos útiles
+
+| Comando | Qué hace |
+|---|---|
+| `docker compose logs -f api worker payments` | Logs en vivo (JSON por evento; se puede buscar por `CorrelationId`) |
+| `docker compose stop` / `docker compose start` | Detener y volver a arrancar, conservando los datos |
+| `docker compose up -d --build web` | Reconstruir un solo servicio después de cambiar su código |
+| `docker compose down` | Borrar los contenedores; **los datos se conservan** (volúmenes) |
+| `docker compose down -v && docker compose up -d --build` | **Reinicio desde cero:** borra los datos y vuelve a crear la base, el realm y la topología. Conviene hacerlo antes de una demo |
+
+### Problemas frecuentes
+
+| Síntoma | Solución |
+|---|---|
+| `failed to connect to the docker API` | Docker Desktop no está abierto: abrirlo y esperar a que diga *Engine running* |
+| `port is already allocated` | Otro programa usa ese puerto: cerrarlo, o cambiar el lado izquierdo del `ports:` en `docker-compose.yml` |
+| `docker compose ps` muestra `starting` un rato | Normal en Keycloak (tarda unos 40 s): la api y el worker esperan a que esté listo |
+| La web muestra una versión vieja | `docker compose up -d --build web` y recargar sin caché (Ctrl+F5) |
+| Cambios en `infra/` (SQL, realm, colas) que no se aplican | Solo se aplican con los volúmenes vacíos: reinicio desde cero |
+| Errores 401 o de login | Ver [`docs/keycloak.md`](docs/keycloak.md), sección *Problemas frecuentes* |
 
 ### Desarrollar con `dotnet run`
 
@@ -85,6 +135,8 @@ Importes en centavos. `Stock >= 0` está garantizado por un `CHECK`, y la unicid
 
 ## Keycloak (`infra/keycloak/mercadoya-realm.json`)
 
+Detalle de los flujos, la validación del token y las tareas comunes en [`docs/keycloak.md`](docs/keycloak.md).
+
 | Elemento | Configuración |
 |---|---|
 | Realm | `mercadoya`, auto-registro habilitado, email como usuario |
@@ -109,7 +161,7 @@ Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orde
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
 | `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar); 2 réplicas en Docker | Listo |
 | `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (300 tests, 76 % de cobertura) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (317 tests, 76 % de cobertura) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

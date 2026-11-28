@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Arial, sans-serif">
+<title id="t">MercadoYa: autenticación y autorización con Keycloak</title>
+<desc id="d">El navegador consulta la sesión en un iframe oculto y, para iniciar sesión, usa Authorization Code con PKCE del client público web. El worker obtiene un token del client confidencial orders-worker con client credentials. La api y payments validan cada token: firma con las claves del realm, issuer http://localhost:8081/realms/mercadoya, audience mercadoya-api y el rol o el azp que pide cada endpoint.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b5ca8"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2e7d4f"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c8102e"/></marker>
+</defs>
+<rect width="1240" height="720" fill="#ffffff"/>
+<text x="24" y="34" font-size="17" font-weight="700" fill="#1d1d1b" text-anchor="start">MercadoYa · Keycloak: login, tokens y validación</text>
+<text x="24" y="54" font-size="12" font-weight="400" fill="#5b5b55" text-anchor="start">Realm mercadoya (infra/keycloak/mercadoya-realm.json, se importa al arrancar) · Keycloak 26 en :8081 · tokens de acceso de 5 minutos</text>
+<rect x="400" y="76" width="440" height="250" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="412" y="95" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">Keycloak · realm mercadoya</text>
+<rect x="418" y="104" width="200" height="96" rx="10" fill="#e8f0fb" stroke="#2b5ca8" stroke-width="1.5"/>
+<text x="518.0" y="130.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">client web</text>
+<text x="518.0" y="147.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">público · Code + PKCE (S256)</text>
+<text x="518.0" y="164.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">redirect localhost:3000/*</text>
+<text x="518.0" y="181.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">y localhost:4200/*</text>
+<rect x="622" y="104" width="200" height="96" rx="10" fill="#e8f0fb" stroke="#2b5ca8" stroke-width="1.5"/>
+<text x="722.0" y="130.0" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="middle">client orders-worker</text>
+<text x="722.0" y="147.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">confidencial</text>
+<text x="722.0" y="164.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">client credentials</text>
+<text x="722.0" y="181.0" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="middle">secret: ORDERS_WORKER_SECRET</text>
+<rect x="418" y="210" width="404" height="100" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5"/>
+<text x="620.0" y="230.25" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">Roles y usuarios</text>
+<text x="620.0" y="246.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">roles de realm: admin · cliente (por defecto: cliente)</text>
+<text x="620.0" y="263.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">admin@mercadoya.local (admin) · cliente@mercadoya.local (cliente)</text>
+<text x="620.0" y="279.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">auto-registro con email → rol cliente</text>
+<text x="620.0" y="296.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">mapper de audience: agrega mercadoya-api al token</text>
+<rect x="16" y="76" width="350" height="330" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="28" y="95" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">Navegador · web Angular (keycloak-js)</text>
+<rect x="32" y="104" width="318" height="70" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="191.0" y="125.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">1. ¿Hay sesión?</text>
+<text x="191.0" y="142.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">check-sso silencioso en un iframe oculto</text>
+<text x="191.0" y="158.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">(silent-check-sso.html, sin recargar la página)</text>
+<rect x="32" y="186" width="318" height="70" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="191.0" y="207.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">2. Ingresar</text>
+<text x="191.0" y="224.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">Authorization Code + PKCE (S256)</text>
+<text x="191.0" y="240.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">vuelve a la misma pantalla con el token</text>
+<rect x="32" y="268" width="318" height="70" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="191.0" y="289.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">3. Llamar a la API</text>
+<text x="191.0" y="306.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">Authorization: Bearer &lt;token&gt;</text>
+<text x="191.0" y="322.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">se renueva si le quedan &lt; 30 s (updateToken)</text>
+<text x="40" y="362" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start">Guards de Angular: sin sesión → login de Keycloak;</text>
+<text x="40" y="380" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start">con sesión y sin el rol → pantalla 403.</text>
+<polyline points="350,139 418,139" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
+<polyline points="350,221 418,180" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
+<rect x="874" y="76" width="350" height="200" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="886" y="95" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">worker (2 réplicas)</text>
+<rect x="890" y="104" width="318" height="72" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="1049.0" y="126.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">ServiceTokenProvider</text>
+<text x="1049.0" y="143.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">POST /token grant_type=client_credentials</text>
+<text x="1049.0" y="159.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">token con azp = orders-worker</text>
+<rect x="890" y="188" width="318" height="72" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
+<text x="1049.0" y="210.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">Llama con Bearer a:</text>
+<text x="1049.0" y="227.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">api /internal/v1/stock (reservar, liberar)</text>
+<text x="1049.0" y="243.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">payments gRPC ChargeOrder</text>
+<polyline points="890,140 822,140" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
+<polyline points="1049,176 1049,188" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="16" y="440" width="1208" height="196" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
+<text x="28" y="459" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">Validación del token en la api y en payments (AddKeycloakAuth, MercadoYa.Shared)</text>
+<rect x="34" y="470" width="188" height="70" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="128.0" y="492.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Firma</text>
+<text x="128.0" y="508.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">claves del realm (JWKS) por la URL</text>
+<text x="128.0" y="524.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">interna http://keycloak:8080</text>
+<rect x="234" y="470" width="188" height="70" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="328.0" y="492.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Issuer</text>
+<text x="328.0" y="508.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">http://localhost:8081</text>
+<text x="328.0" y="524.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">/realms/mercadoya (KC_HOSTNAME)</text>
+<rect x="434" y="470" width="188" height="70" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="528.0" y="492.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Audience</text>
+<text x="528.0" y="508.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">mercadoya-api</text>
+<text x="528.0" y="524.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">(lo agrega el mapper)</text>
+<rect x="634" y="470" width="188" height="70" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="728.0" y="492.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Vencimiento</text>
+<text x="728.0" y="508.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">5 minutos</text>
+<text x="728.0" y="524.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">token vencido → 401</text>
+<text x="34" y="566" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start">Después, cada endpoint pide su permiso:</text>
+<rect x="34" y="576" width="258" height="52" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="163.0" y="597.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Policy Admin: rol admin (realm_access.roles)</text>
+<text x="163.0" y="613.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">panel: /api/v1/admin/**</text>
+<rect x="304" y="576" width="258" height="52" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="433.0" y="597.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Policy Cliente: rol cliente</text>
+<text x="433.0" y="613.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">POST /orders · GET /orders/{id}</text>
+<rect x="574" y="576" width="258" height="52" rx="10" fill="#fff4e0" stroke="#c77700" stroke-width="1.5"/>
+<text x="703.0" y="597.0" font-size="11" font-weight="700" fill="#1d1d1b" text-anchor="middle">Policy Worker: claim azp = orders-worker</text>
+<text x="703.0" y="613.0" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="middle">/internal/v1/stock/** · gRPC</text>
+<rect x="864" y="470" width="344" height="158" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5"/>
+<text x="1036.0" y="502.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">Resultado</text>
+<text x="1036.0" y="519.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">sin token o token inválido → 401</text>
+<text x="1036.0" y="535.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">token válido sin el rol → 403</text>
+<text x="1036.0" y="552.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">web: 401 → aviso de sesión vencida</text>
+<text x="1036.0" y="568.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">web: 403 → pantalla Sin permisos</text>
+<text x="1036.0" y="585.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">userId de los pedidos = claim sub</text>
+<text x="1036.0" y="601.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">(nunca del cuerpo de la request)</text>
+<polyline points="191,406 191,440" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="200" y="428" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start">Bearer</text>
+<polyline points="1049,276 1049,440" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="1058" y="300" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start">Bearer</text>
+<polyline points="620,326 620,440" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)"/>
+<text x="628" y="390" font-size="11" font-weight="400" fill="#2b5ca8" text-anchor="start">JWKS (claves de firma)</text>
+<rect x="16" y="652" width="1208" height="56" rx="10" fill="#ffffff" stroke="#c9c9c0" stroke-width="1.2"/>
+<polyline points="30,676 80,676" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)"/>
+<text x="90" y="680" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">interacción con Keycloak (login, token, claves)</text>
+<polyline points="420,676 470,676" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="480" y="680" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">llamada con Bearer</text>
+<text x="30" y="700" font-size="11.5" font-weight="400" fill="#5b5b55" text-anchor="start">Consola de Keycloak: http://localhost:8081 (admin / admin_dev). El realm se importa solo la primera vez (volumen vacío).</text>
+</svg>
