@@ -91,6 +91,8 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 
 ## 8. Comportamiento ante fallos y puntos únicos de falla (SPOF)
 
+> Tabla de diseño. El análisis verificado sobre el sistema real (con la evidencia de cada fila), los hallazgos de las pruebas y el análisis CAP están en [`componentes-spof-cap.md`](./componentes-spof-cap.md).
+
 | Si cae… | Sigue funcionando | Se degrada |
 |---|---|---|
 | **Keycloak** | Catálogo público; tokens vigentes mientras no expiren (las claves de firma quedan en caché) | No hay logins ni registros nuevos ni tokens de servicio nuevos (el worker no puede reservar ni cobrar y los pedidos pasan a `StockNoDisponible`) |
@@ -98,7 +100,7 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 | **payments** | Catálogo, administración y aceptación de pedidos (202) | Tras agotar reintentos o abrir el circuit breaker, los pedidos terminan Rechazados (`PagoNoDisponible`) y el stock se libera |
 | **worker** | Catálogo y administración | Los pedidos quedan Pendiente hasta que el worker vuelve; luego se procesan |
 | **api** | Solo los archivos estáticos de `web` | Todo lo demás. Es *stateless*, por lo que se mitiga con réplicas |
-| **PostgreSQL** | — | Cae todo. Es un SPOF aceptado para la demostración local (en producción se mitigaría con réplica y respaldos) |
+| **PostgreSQL** | Solo las páginas del catálogo que estaban en caché (hasta 60 s) | Todo lo demás, incluido el login: Keycloak guarda sus datos en el mismo PostgreSQL. Es un SPOF aceptado para la demostración local (en producción se mitigaría con réplica y respaldos) |
 
 ## 9. Escalabilidad
 
