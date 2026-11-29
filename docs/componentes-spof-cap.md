@@ -1,0 +1,85 @@
+# MercadoYa — Componentes, SPOF y CAP
+
+> **Estado:** relevado sobre el sistema real el 29/11/2026, con `docker compose up -d --build`. Cada fila de la sección 2 tiene su evidencia: un test, la checklist E2E o una prueba de caída hecha a mano.
+> **Documentos relacionados:** [`arquitectura-general.md`](./arquitectura-general.md) (diseño) · [`pruebas-de-fallo.md`](./pruebas-de-fallo.md) · [`consistencia-eventual.md`](./consistencia-eventual.md) · [`keycloak.md`](./keycloak.md) · [`revision-secretos.md`](./revision-secretos.md)
+
+## 1. Tabla de componentes
+
+| Componente | Imagen / tecnología | Puerto (host → contenedor) | Réplicas | Healthcheck | Arranca después de | Estado que guarda | RAM medida | Dueño |
+|---|---|---|---|---|---|---|---|---|
+| **web** | Angular 22 compilado y servido por `nginx:1.27-alpine` (gzip) | 3000 → 80 | 1 | No | api iniciada | Ninguno: el carrito vive en el navegador | 9 MB | Ambos |
+| **api** | .NET 10 (`aspnet:10.0`), REST `/api/v1` | 5001 → 8080 | 1 | `/health/ready` (base de datos) | postgres, keycloak y rabbitmq *healthy* | Ninguno; caché del catálogo en memoria (60 s) | 50 MB | A y B |
+| **worker** | .NET 10, `BackgroundService` | — | **2** | No | api, payments, postgres y rabbitmq *healthy* | Ninguno; token de servicio en memoria | 19 MB cada una | B |
+| **payments** | .NET 10, gRPC sobre HTTP/2 | 5003 → 8081 (health en 8080, solo interno) | 1 | `/health/ready` (su base) | postgres y keycloak *healthy* | Ninguno: sus datos están en la base `payments` | 36 MB | A |
+| **keycloak** | `quay.io/keycloak/keycloak:26.0`, `start-dev` | 8081 → 8080 (health en 9000, interno) | 1 | `/health/ready` | postgres *healthy* | Usuarios, sesiones y claves, en la base `keycloak` | 464 MB | A |
+| **rabbitmq** | `rabbitmq:4-management` | 5672 (AMQP) y 15672 (consola) | 1 | `rabbitmq-diagnostics ping` | — | Colas quorum `orders` y `orders.dead` (volumen `rabbitdata`) | 158 MB | B |
+| **postgres** | `postgres:16` | 5432 | 1 | `pg_isready` | — | Bases `mercadoya`, `payments` y `keycloak` (volumen `pgdata`) | 58 MB | Ambos |
+
+En total, 8 contenedores que usan 0,8 GB de RAM. El orden de arranque es el siguiente:
+
+1. postgres y rabbitmq.
+2. keycloak.
+3. api y payments.
+4. worker.
+5. web, que arranca cuando la api ya está iniciada.
+
+**Ningún servicio tiene política de reinicio (`restart`).** Si un contenedor se cae, o si se reinicia Docker Desktop, queda detenido hasta que alguien corra `docker compose up -d`. Lo comprobamos el 29/11: después de reabrir Docker Desktop, los 8 contenedores estaban `Exited`.
+
+## 2. Análisis de puntos únicos de falla (SPOF)
+
+Un componente es un SPOF si, al caerse, deja sin funcionar algo que el usuario necesita y no hay otra copia que lo reemplace. Cada caso se probó deteniendo el contenedor con `docker compose stop <servicio>` mientras el resto seguía funcionando.
+
+| Si cae… | ¿SPOF? | Sigue funcionando | Deja de funcionar | Al volver | Evidencia |
+|---|---|---|---|---|---|
+| **postgres** | **Sí, el mayor:** guarda las tres bases, incluida la de Keycloak | Las páginas del catálogo que ya estaban en la caché (hasta 60 s, `X-Cache: HIT` en 5 ms), `/health/live` y los archivos de la web | Lo demás: el catálogo sin caché, el panel y las compras responden **500** (una compra tardó 6,7 s), `/health/ready` da 503 y no se puede iniciar sesión | La api se reconecta sola, sin reiniciarla. **Pero el primer token de servicio falló:** Keycloak usó una conexión ya cerrada y ese pedido quedó `Rechazado (StockNoDisponible)`. Desde la siguiente compra, normal | Prueba del 29/11 |
+| **keycloak** | **Sí**, para iniciar sesión y para los tokens de servicio | Catálogo, web y `/health/ready` (200). Quien ya tenía sesión sigue usando la tienda y el panel hasta que vence su token (5 min): la api valida con las claves que ya tiene en caché | No hay logins nuevos. Si la réplica del worker no tiene un token de servicio en caché, no puede reservar: el pedido queda `Rechazado (StockNoDisponible)`. No se cobra y no se pierde stock | El login y los tokens vuelven cuando Keycloak está *healthy* (unos 20 a 40 s después de arrancar) | Prueba del 29/11 |
+| **rabbitmq** | **Sí**, para comprar (modo Async) | Catálogo, panel y `/health/ready` (200, a propósito: no lo necesitan) | Crear pedidos: **503**, y el pedido queda `Rechazado (BrokerNoDisponible)`. Los mensajes que ya estaban en la cola se conservan (cola quorum persistente) | Una compra se confirma otra vez | Checklist E2E 12 a 14 · `pruebas-de-fallo.md` 2.1 |
+| **api** | **Sí** (una réplica) | Los archivos de la web: la tienda muestra el error con "Reintentar" | Todo lo demás. El worker no puede reservar: después de los reintentos y del circuit breaker, el pedido queda `Rechazado (StockNoDisponible)` | Sin estado: se puede reiniciar o replicar sin perder nada | `pruebas-de-fallo.md` 2.4 · prueba en el navegador del 26/11 |
+| **payments** | **Sí**, para cobrar (una réplica) | Todo menos el cobro | Los pedidos quedan `Rechazado (PagoNoDisponible)` y el stock vuelve. El circuit breaker evita esperar el timeout en cada pedido | Después de 30 s (breaker semiabierto), se vuelve a cobrar | Checklist E2E 11 · `pruebas-de-fallo.md` 2.2 |
+| **worker** | **No** (dos réplicas) | Si cae una réplica, la otra procesa todo | Si caen las dos, los pedidos quedan `Pendiente` en la cola. **No se pierden** | Se procesan apenas vuelve un worker | `pruebas-de-fallo.md` 2.3 y 2.6 |
+| **web** | Sí, para la tienda (una réplica) | La API completa (Swagger, Postman) | La tienda y el panel en el navegador | Sin estado | — |
+| **La máquina (Docker)** | **Sí**: todo corre en un solo host | — | Todo | `docker compose up -d` (no hay reinicio automático) | Comprobado el 29/11 |
+
+### Hallazgos de las pruebas del 29/11
+
+1. **Con PostgreSQL caído, la api responde 500 genérico y no 503.** Las compras y el panel devuelven `An error occurred while processing your request.` Lo correcto sería **503** con un mensaje claro, como ya hace payments (`UNAVAILABLE`). Así la web mostraría "servicio no disponible" y reintentaría las lecturas.
+2. **El primer pedido después de que vuelve PostgreSQL se rechaza.** Keycloak reutiliza una conexión cerrada, el pedido de token del worker falla con 400 y el worker no lo reintenta, porque un 4xx se considera definitivo. Se puede mitigar de dos maneras:
+   - reintentar la obtención del token ante un error de Keycloak;
+   - configurar Keycloak para que valide las conexiones del pool antes de usarlas.
+3. **Sin `restart: unless-stopped`.** Una caída o un reinicio de Docker deja el sistema detenido hasta que alguien lo levante a mano.
+
+Después de cada prueba el sistema quedó consistente:
+
+- colas `orders` y `orders.dead` en 0;
+- ningún pedido trabado en `Pendiente`;
+- todas las reservas de los pedidos rechazados en `Liberada`.
+
+## 3. Análisis CAP
+
+El teorema CAP dice que, ante una **partición** (dos partes del sistema que no se pueden comunicar), hay que elegir entre **consistencia (C)**, responder solo con datos correctos y actuales, y **disponibilidad (A)**, responder siempre, aunque sea con datos viejos.
+
+En MercadoYa cada base es un solo nodo, así que no hay particiones entre réplicas de datos. Las "particiones" que importan son las de un servicio que no llega a otro: la api a la base, la api al broker, el worker a payments, cualquiera a Keycloak. La decisión se tomó **por tipo de dato**:
+
+| Dato o decisión | Ante una partición elige | Cómo se ve | Costo aceptado | Evidencia |
+|---|---|---|---|---|
+| **Stock** | **C** | La reserva es un `UPDATE … WHERE Stock >= n` en una transacción y la base nunca acepta stock negativo (`CHECK`). Si no se llega a la base, no se vende | Sin base no hay ventas | Checklist 10: dos compras del último stock, una sola se confirma |
+| **Aceptar un pedido** | **C** | Si no se puede publicar en RabbitMQ, la api responde 503 y rechaza el pedido, en lugar de aceptarlo sin que nadie lo procese | El cliente tiene que reintentar más tarde | Checklist 12 |
+| **Estado del pedido** | **A** con consistencia eventual | La api acepta el pedido (202, `Pendiente`) sin esperar el stock ni el cobro, y el estado final llega en segundos | El cliente ve `Pendiente` un momento (la web consulta cada 1 s) | [`consistencia-eventual.md`](./consistencia-eventual.md) |
+| **Cobro** | **C**, con respuesta rápida | Si payments no responde, el worker no supone un cobro: rechaza el pedido y devuelve el stock. El circuit breaker evita esperas largas. Cada cobro es idempotente por pedido | Se pierde la venta, pero nunca se cobra dos veces ni se cobra sin stock | Checklist 11 · `PaymentsGrpcTests` |
+| **Catálogo** | **A** | La caché responde aunque la base no esté (prueba del 29/11) | Puede mostrar datos de hasta 60 s atrás. La caché se invalida en cada cambio hecho por la API, así que en la práctica solo queda viejo ante cambios hechos a mano en la base | Prueba del 29/11 · `CatalogCacheTests` |
+| **Autenticación** | **A** | La api valida los tokens con las claves de Keycloak que tiene en caché, así que sigue atendiendo aunque Keycloak no esté | Un usuario dado de baja o con el rol quitado sigue entrando hasta que vence su token (5 min como máximo) | Prueba del 29/11 |
+
+**Sin particiones (PACELC):** en funcionamiento normal se elige **latencia** donde el usuario la nota (caché del catálogo, checkout asíncrono con 202) y **consistencia** donde hay dinero o stock en juego (reserva transaccional, cobro idempotente).
+
+## 4. Si fuera producción
+
+Para la demo local los SPOF se aceptan: es una sola máquina y el acta no pide alta disponibilidad. Para producción, cada uno tiene una mitigación conocida:
+
+| SPOF | Mitigación |
+|---|---|
+| PostgreSQL | Réplica con failover automático (o un servicio administrado) y backups. Keycloak, con su propia base |
+| Keycloak | Dos o más nodos en cluster, con base de datos en alta disponibilidad |
+| RabbitMQ | Cluster de 3 nodos: las colas ya son quorum, así que se replican sin cambiar código |
+| api, payments y web | Réplicas detrás de un balanceador. Son sin estado: la caché por réplica ya tiene TTL corto pensando en esto |
+| Reinicio | `restart: unless-stopped` en el compose o un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
+| Pedido aceptado sin publicar (si la api se cae entre guardar y publicar) | Patrón *outbox*: guardar el pedido y el mensaje en la misma transacción |

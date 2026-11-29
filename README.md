@@ -15,6 +15,8 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
 | [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
 | [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
+| [`docs/componentes-spof-cap.md`](docs/componentes-spof-cap.md) | Tabla de componentes del despliegue, puntos únicos de falla (probados) y análisis CAP |
+| [`docs/revision-secretos.md`](docs/revision-secretos.md) | Inventario de secretos, buenas prácticas verificadas, hallazgos y lista para producción |
 | [`docs/pruebas-de-fallo.md`](docs/pruebas-de-fallo.md) | Pruebas automáticas y manuales de caídas y concurrencia |
 | [`docs/verificacion.md`](docs/verificacion.md) | Verificación de los indicadores del acta |
 | [`docs/manual-de-usuario.md`](docs/manual-de-usuario.md) | Guía de uso para clientes y administradores |
@@ -174,4 +176,4 @@ dotnet test --filter "Category!=Integracion"       # solo los que no necesitan D
 
 ## Pendiente
 
-- Cambiar los secretos de desarrollo antes de compartir o desplegar el proyecto.
+- Cambiar los secretos de desarrollo antes de compartir o desplegar el proyecto: lista en [`docs/revision-secretos.md`](docs/revision-secretos.md), sección 5.
