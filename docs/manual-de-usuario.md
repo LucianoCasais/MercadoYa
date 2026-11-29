@@ -72,22 +72,22 @@ Al hacer clic en el nombre de un producto se abre su detalle: precio, descripci�
 - En el carrito cambiás la cantidad con **−** y **+**, quitás un producto con **Quitar** o vaciás todo con **Vaciar carrito**.
 - No se puede superar el stock disponible: ves "No hay más stock disponible."
 - El carrito se guarda en tu navegador (por usuario): no hace falta iniciar sesión para armarlo.
-- **Continuar** lleva al checkout. Si no iniciaste sesión, te pide ingresar y después vuelve al mismo punto.
+- El carrito es el **paso 1** de la compra (la barra de pasos se ve arriba). **Continuar** lleva al paso 2 del checkout. Si no iniciaste sesión, recién ahí te pide ingresar y después vuelve al mismo punto, con el carrito intacto.
 - Comprar es una función de **cliente**: un usuario administrador puede armar el carrito, pero al continuar ve la pantalla de acceso denegado. Para comprar, usá una cuenta de cliente.
 
 ### 3.4 Comprar: el checkout en 5 pasos
 
-El checkout muestra el avance arriba: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento**.
+La barra de avance muestra: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
 
 | Paso | Qué hacer |
 |---|---|
-| 1. Revisá tu carrito | Comprobar productos, cantidades y total. **Modificar el carrito** permite volver atrás |
+| 1. Revisar carrito | Es la pantalla del carrito (3.3): comprobar productos, cantidades y total, y apretar **Continuar** |
 | 2. Datos del comprador | Se muestran el nombre, el correo y el usuario con los que iniciaste sesión. No hay que escribir nada |
 | 3. Pago | "Pago simulado. No se cobra dinero real ni se piden datos de tarjeta." |
 | 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …". Apretá **Confirmar compra** |
 | 5. Seguimiento | Se abre solo con el estado del pedido (ver 3.5) |
 
-Se puede ir hacia atrás en cualquier paso con **Atrás**. Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
+Se puede ir hacia atrás en cualquier paso con **Atrás** (desde el paso 2 vuelve al carrito). Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
 
 ![Confirmar la compra](img/manual/04-checkout.png)
 

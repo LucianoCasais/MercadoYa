@@ -44,7 +44,7 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 |---|---|---|---|
 | Alta de producto | Admin (`POST /api/v1/admin/products`) | `INSERT` del producto y del movimiento en la misma transacción (sin movimiento si el stock inicial es 0) | `Inicial` (+stock) |
 | Reserva | Worker (`POST /internal/v1/stock/reservations`) | Por cada producto, en orden fijo de id para evitar deadlocks: `UPDATE Product SET Stock = Stock - n WHERE Id = … AND Active AND Stock >= n`. Si algún producto no alcanza, se deshace todo. Si alcanza, inserta una `StockReservation` (`Reservada`) por producto | `Venta` (−n) |
-| Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas de `Reservada` a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos | `Liberacion` (+n) |
+| Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas de `Reservada` a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos | `Liberacion` (+n) si la compensa el worker; `Cancelacion` (+n) si cancela el admin |
 | Ajuste | Admin (`PATCH /api/v1/admin/products/{id}/stock`) | `UPDATE … SET Stock = Stock + delta WHERE … AND Stock + delta >= 0`, más el movimiento, en la misma transacción. Si quedaría negativo: 409 | `Ajuste` (±delta) |
 | Baja / reactivación | Admin | Solo cambia `Active`: el stock no se toca | — |
 
@@ -52,7 +52,7 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
   - **Reserva:** repetir la del mismo pedido no descuenta dos veces, gracias a la clave primaria `(OrderId, ProductId)` y a la consulta previa.
   - **Liberación:** repetirla tampoco devuelve el stock dos veces, aunque la cancelación del admin y la compensación del worker lleguen juntas.
 - **Caché:** cada cambio de stock confirmado invalida la caché del catálogo (`ICatalogChangeNotifier`), así la tienda no muestra stock viejo. La caché vence igual a los 60 s, como red de seguridad.
-- **`Cancelacion`:** el `CHECK` lo admite, pero hoy la cancelación del admin queda registrada como `Liberacion`, porque el endpoint interno de liberación usa siempre ese motivo. Es un pendiente del módulo Pedidos: hasta corregirlo, el historial no distingue un rechazo de una cancelación.
+- **`Cancelacion`:** el endpoint interno de liberación acepta el parámetro opcional `reason` (`Liberacion`, por defecto, o `Cancelacion`; cualquier otro valor da 400). El admin cancela con `Cancelacion` y la compensación de la SAGA usa `Liberacion`, así que el historial distingue un rechazo de una cancelación. Los movimientos anteriores a esta corrección quedaron con `Liberacion`.
 
 ## 5. Índices
 

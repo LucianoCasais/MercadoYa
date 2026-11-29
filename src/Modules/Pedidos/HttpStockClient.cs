@@ -23,9 +23,13 @@ public sealed class HttpStockClient(HttpClient http, ServiceTokenProvider tokens
         return StockReserveOutcome.Reserved;
     }
 
-    public async Task ReleaseAsync(Guid orderId, CancellationToken ct)
+    public Task ReleaseAsync(Guid orderId, CancellationToken ct) => ReleaseAsync(orderId, StockReleaseReason.Liberacion, ct);
+
+    public async Task ReleaseAsync(Guid orderId, StockReleaseReason reason, CancellationToken ct)
     {
-        using var res = await SendAsync(HttpMethod.Post, $"/internal/v1/stock/reservations/{orderId}/release", null, ct);
+        // La liberacion de siempre (compensacion de la SAGA) no manda motivo: el endpoint usa "Liberacion" por defecto.
+        var query = reason == StockReleaseReason.Liberacion ? "" : $"?reason={reason}";
+        using var res = await SendAsync(HttpMethod.Post, $"/internal/v1/stock/reservations/{orderId}/release{query}", null, ct);
         res.EnsureSuccessStatusCode();
     }
 

@@ -23,8 +23,14 @@ public class AdminOrderServiceTests
     private sealed class ScriptedStock(bool failRelease = false) : IStockClient
     {
         public int Releases { get; private set; }
+        public StockReleaseReason? LastReason { get; private set; }
         public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct) =>
             Task.FromResult(StockReserveOutcome.Reserved);
+        public Task ReleaseAsync(Guid orderId, StockReleaseReason reason, CancellationToken ct)
+        {
+            LastReason = reason;
+            return ReleaseAsync(orderId, ct);
+        }
         public Task ReleaseAsync(Guid orderId, CancellationToken ct)
         {
             Releases++;
@@ -74,6 +80,7 @@ public class AdminOrderServiceTests
         Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
         Assert.Equal(OrderStatus.Cancelado, o.Status);
         Assert.Equal(1, stock.Releases);
+        Assert.Equal(StockReleaseReason.Cancelacion, stock.LastReason);   // el historial de stock distingue la cancelacion del admin de la compensacion de la SAGA
         Assert.Equal(1, repo.Saves);
     }
 
@@ -170,6 +177,17 @@ public class AdminOrderServiceTests
         var (bad, _) = await svc.ListAsync(null, 0, 1000, default);
         Assert.Equal(1, bad!.Page);
         Assert.Equal(AdminOrderService.DefaultPageSize, bad.PageSize);
+    }
+
+    [Fact]
+    public async Task Una_pagina_enorme_se_lleva_al_tope_en_lugar_de_desbordar()
+    {
+        var svc = Svc(new InMemoryAdminOrders(NewOrder()), new ScriptedStock());
+        var (huge, error) = await svc.ListAsync(null, int.MaxValue, 100, default);   // sin el tope, (page - 1) * pageSize desbordaba y la API respondia 500
+        Assert.Null(error);
+        Assert.Equal(Paging.MaxPage, huge!.Page);
+        Assert.Empty(huge.Items);
+        Assert.Equal(1, huge.Total);
     }
 
     [Fact]

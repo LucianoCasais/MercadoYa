@@ -11,6 +11,9 @@ public sealed record OrderResponse(Guid Id, string Status, string? Reason, long 
 
 // ---- Puertos: el modulo Pedidos no conoce a Catalogo, Inventario ni Payments, solo estas interfaces. ----
 public sealed record ProductInfo(int Id, string Name, long PriceCents, bool Active);
+/// Motivo con el que queda registrado el movimiento de stock al devolver lo reservado.
+public enum StockReleaseReason { Liberacion, Cancelacion }
+
 public enum StockReserveOutcome { Reserved, InsufficientStock, Unavailable }
 public enum PaymentOutcome { Approved, Rejected, Unavailable }
 public sealed record PaymentResult(PaymentOutcome Outcome, string? Reason = null);
@@ -26,6 +29,10 @@ public interface IStockClient
     Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct);
     /// Idempotente: liberar un pedido sin reserva (o ya liberado) no hace nada.
     Task ReleaseAsync(Guid orderId, CancellationToken ct);
+
+    /// Libera el stock indicando por que (queda en el historial de movimientos). Por defecto es la liberacion de siempre; los clientes
+    /// que saben enviar el motivo (HttpStockClient y el decorador de resiliencia) lo reemplazan.
+    Task ReleaseAsync(Guid orderId, StockReleaseReason reason, CancellationToken ct) => ReleaseAsync(orderId, ct);
 }
 
 public interface IPaymentGateway

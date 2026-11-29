@@ -1406,7 +1406,7 @@
     },
     "/internal/v1/stock/reservations/{orderId}/release": {
       "post": {
-        "description": "Uso interno del worker (compensación de la SAGA). Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces.\n\n**Acceso:** solo el client de servicio `orders-worker` (uso interno).",
+        "description": "Uso interno del worker (compensación de la SAGA). Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces. `reason` (opcional) es el motivo del movimiento: `Liberacion` (por defecto) o `Cancelacion`.\n\n**Acceso:** solo el client de servicio `orders-worker` (uso interno).",
         "parameters": [
           {
             "in": "path",
@@ -1416,11 +1416,28 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."

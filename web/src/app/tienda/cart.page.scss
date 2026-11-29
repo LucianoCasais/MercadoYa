@@ -1,2 +1,5 @@
 .gap { margin-top: 8px; }
 h4 { margin: 0; font-size: 16px; }
+
+/* Los importes no se parten en dos lineas ("$" arriba y el numero abajo). */
+td:nth-child(2), td:nth-child(4) { white-space: nowrap; }
