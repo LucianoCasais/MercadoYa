@@ -4,6 +4,7 @@
     <a class="btn" routerLink="/tienda">Ir al catálogo</a>
   </div>
 } @else {
+  <app-checkout-steps [current]="1" />
   <h1>Tu carrito</h1>
   <div class="two">
     <div class="tw">

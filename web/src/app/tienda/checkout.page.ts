@@ -10,7 +10,7 @@ import { MoneyPipe } from '../shared/money.pipe';
 /** Una clave por intento de compra (crypto.randomUUID solo existe en contextos seguros: https o localhost). */
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-/** Checkout, pasos 1 a 4: carrito, comprador, pago simulado y confirmacion. El paso 5 (seguimiento) es /tienda/pedido/:id. */
+/** Checkout, pasos 2 a 4: comprador, pago simulado y confirmacion. El paso 1 es el carrito y el 5 el seguimiento (/tienda/pedido/:id). */
 @Component({
   selector: 'app-checkout',
   imports: [RouterLink, CheckoutSteps, MoneyPipe],
@@ -23,7 +23,8 @@ export class CheckoutPage {
   private readonly api = inject(OrdersApi);
   private readonly router = inject(Router);
 
-  protected readonly step = signal(1);
+  /** El checkout empieza en el paso 2: el paso 1 es el carrito (/tienda/carrito). */
+  protected readonly step = signal(2);
   protected readonly sending = signal(false);
   protected readonly error = signal('');
 
@@ -32,7 +33,7 @@ export class CheckoutPage {
 
   protected go(delta: number): void {
     this.error.set('');
-    this.step.update((s) => Math.min(4, Math.max(1, s + delta)));
+    this.step.update((s) => Math.min(4, Math.max(2, s + delta)));
   }
 
   protected confirm(): void {

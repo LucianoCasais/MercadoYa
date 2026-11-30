@@ -15,6 +15,7 @@ builder.Services.AddOrderMessaging(builder.Configuration);    // RabbitMQ + Chec
 builder.Services.AddScoped<IProductLookup, CatalogProductLookup>();   // adaptador Pedidos -> Catalogo
 builder.Services.AddKeycloakAuth(builder.Configuration);
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<DatabaseUnavailableHandler>();   // base caida -> 503 en vez de 500 (ver DatabaseUnavailable.cs)
 // Versionado por segmento de URL (/api/v1/...). Cada respuesta informa las versiones en el header api-supported-versions.
 // Una version que no existe (/api/v2/...) es una URL que no existe: 404 (con ProblemDetails, ver UseStatusCodePages).
 // Cuando haga falta un cambio incompatible se agrega un grupo v2 y v1 sigue funcionando para los clientes viejos.

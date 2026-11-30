@@ -36,11 +36,41 @@ public class ProductRulesTests
     [InlineData("ftp://x.com/a.png")]
     [InlineData("javascript:alert(1)")]
     [InlineData("imagen.png")]
-    public void Imagen_debe_ser_url_http(string url) =>
-        Assert.Contains("imageUrl", ProductRules.ValidateCreate(Valid() with { ImageUrl = url }).Keys);
+    [InlineData("data:image/svg+xml;base64,PHN2Zz4=")]
+    // Rutas locales fuera del patron /img/productos/<nombre>.<extension>
+    [InlineData("/img/productos/../../etc/passwd")]
+    [InlineData("/img/productos/../secreto.svg")]
+    [InlineData("/img/productos//yerba.svg")]
+    [InlineData("/img/productos/sub/yerba.svg")]
+    [InlineData("/img/otra-carpeta/yerba.svg")]
+    [InlineData("/img/productos/yerba.html")]
+    [InlineData("/img/productos/yerba.svg?x=1")]
+    [InlineData("/img/productos/Yerba.SVG")]
+    [InlineData("/img/productos/yerba mate.svg")]
+    [InlineData("/img/productos/-yerba.svg")]
+    [InlineData("/img/productos/.svg")]
+    [InlineData("//evil.example.com/img/productos/yerba.svg")]
+    [InlineData("img/productos/yerba.svg")]
+    public void Imagen_debe_ser_url_http_o_ruta_de_productos(string url)
+    {
+        var errors = ProductRules.ValidateCreate(Valid() with { ImageUrl = url });
+        Assert.Equal([ProductRules.ImageUrlError], errors["imageUrl"]);
+    }
 
-    [Fact] public void Imagen_https_es_valida() =>
-        Assert.Empty(ProductRules.ValidateCreate(Valid() with { ImageUrl = "https://cdn.example.com/yerba.png" }));
+    [Theory]
+    [InlineData("https://cdn.example.com/yerba.png")]
+    [InlineData("http://localhost:3000/img/productos/yerba-mate-1kg.svg")]
+    [InlineData("/img/productos/yerba-mate-1kg.svg")]
+    [InlineData("/img/productos/fideos-mostachol-500g.png")]
+    [InlineData("/img/productos/aceite.jpg")]
+    [InlineData("/img/productos/aceite.jpeg")]
+    [InlineData("/img/productos/aceite-2.webp")]
+    [InlineData("  /img/productos/yerba-mate-1kg.svg  ")]
+    public void Imagen_valida(string url) =>
+        Assert.Empty(ProductRules.ValidateCreate(Valid() with { ImageUrl = url }));
+
+    [Fact] public void Ruta_local_con_salto_de_linea_no_es_valida() =>
+        Assert.False(ProductRules.IsLocalImagePath("/img/productos/yerba.svg\n"));
 
     [Fact]
     public void Apply_normaliza_espacios_y_url_vacia()

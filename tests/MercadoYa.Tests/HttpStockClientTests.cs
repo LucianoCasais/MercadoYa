@@ -113,6 +113,15 @@ public class HttpStockClientTests
     }
 
     [Fact]
+    public async Task Liberar_por_cancelacion_manda_el_motivo()
+    {
+        var (client, api, _) = Stock(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        await client.ReleaseAsync(OrderId, StockReleaseReason.Cancelacion, default);
+
+        Assert.Equal($"http://api/internal/v1/stock/reservations/{OrderId}/release?reason=Cancelacion", Assert.Single(api.Requests).Url);
+    }
+
+    [Fact]
     public async Task Liberar_con_error_lanza_excepcion()
     {
         var (client, _, _) = Stock(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));

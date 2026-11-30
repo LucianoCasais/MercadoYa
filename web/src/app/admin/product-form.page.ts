@@ -11,6 +11,17 @@ const notBlank = (c: AbstractControl<string>): ValidationErrors | null => (c.val
 const twoDecimals = (c: AbstractControl<number | null>): ValidationErrors | null =>
   c.value === null || Math.abs(Math.round(c.value * 100) - c.value * 100) < 1e-6 ? null : { decimals: true };
 
+/**
+ * Imagen: URL http(s) o una ruta servida por la web desde public/img/productos/.
+ * Mismo patron que ProductRules en la API: una sola carpeta, minusculas con guiones y extension de imagen.
+ */
+const HTTP_URL = /^https?:\/\/\S+$/i;
+const LOCAL_IMAGE = /^\/img\/productos\/[a-z0-9]+(-[a-z0-9]+)*\.(svg|png|jpg|jpeg|webp)$/;
+const imageUrlValidator = (c: AbstractControl<string>): ValidationErrors | null => {
+  const v = c.value?.trim() ?? '';
+  return !v || HTTP_URL.test(v) || LOCAL_IMAGE.test(v) ? null : { imageUrl: true };
+};
+
 type Field = 'name' | 'description' | 'price' | 'categoryId' | 'imageUrl' | 'initialStock' | 'active';
 
 /** Claves de error de la API -> controles del formulario. */
@@ -56,7 +67,7 @@ export class ProductFormPage implements OnInit {
     description: ['', [Validators.maxLength(PRODUCT_LIMITS.description)]],
     price: this.fb.control<number | null>(null, [Validators.required, Validators.min(0.01), Validators.max(PRODUCT_LIMITS.maxPriceCents / 100), twoDecimals]),
     categoryId: this.fb.control<number | null>(null, [Validators.required]),
-    imageUrl: ['', [Validators.maxLength(PRODUCT_LIMITS.imageUrl), Validators.pattern(/^\s*(https?:\/\/\S+)?\s*$/i)]],
+    imageUrl: ['', [Validators.maxLength(PRODUCT_LIMITS.imageUrl), imageUrlValidator]],
     initialStock: this.fb.control<number | null>(0, [Validators.required, Validators.min(0), Validators.max(PRODUCT_LIMITS.maxStock), Validators.pattern(/^\d+$/)]),
     active: [true],
   });
@@ -128,7 +139,7 @@ export class ProductFormPage implements OnInit {
       if (e['decimals']) return 'Usá como máximo 2 decimales.';
     }
     if (name === 'initialStock') return `Ingresá un entero entre 0 y ${this.limits.maxStock.toLocaleString('es-AR')}.`;
-    if (name === 'imageUrl') return 'Debe ser una URL que empiece con http:// o https://';
+    if (name === 'imageUrl') return 'Debe ser una URL que empiece con http:// o https://, o una ruta como /img/productos/yerba-mate-1kg.svg';
     return 'Valor inválido.';
   }
 

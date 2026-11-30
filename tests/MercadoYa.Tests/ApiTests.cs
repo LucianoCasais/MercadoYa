@@ -135,6 +135,34 @@ public sealed class ApiTests(PostgresFixture pg) : IDisposable
     }
 
     [Fact]
+    public async Task Liberar_con_motivo_Cancelacion_lo_registra_en_el_historial_de_stock()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 4 } } })).EnsureSuccessStatusCode();
+
+        (await worker.PostAsync($"/internal/v1/stock/reservations/{order}/release?reason=Cancelacion", null)).EnsureSuccessStatusCode();
+
+        Assert.Contains((4, "Cancelacion", (Guid?)order), await pg.MovementsOfAsync(p));
+        Assert.DoesNotContain(await pg.MovementsOfAsync(p), m => m.Reason == "Liberacion");
+    }
+
+    [Fact]
+    public async Task Liberar_con_un_motivo_desconocido_responde_400_y_no_toca_el_stock()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 4 } } })).EnsureSuccessStatusCode();
+
+        var r = await worker.PostAsync($"/internal/v1/stock/reservations/{order}/release?reason=Venta", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.DoesNotContain(await pg.MovementsOfAsync(p), m => m.Delta == 4);   // la reserva sigue en pie
+    }
+
+    [Fact]
     public async Task El_ajuste_de_stock_del_admin_invalida_la_cache()
     {
         var p = await pg.NewProductAsync(stock: 10);

@@ -3,7 +3,6 @@ import { Component, DestroyRef, Injector, OnInit, afterNextRender, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { BehaviorSubject, catchError, combineLatest, map, of, switchMap, tap } from 'rxjs';
-import { AuthService } from '../core/auth.service';
 import { CartService } from '../core/cart.service';
 import { markCatalogVisible } from '../core/load-time';
 import { readProblem } from '../core/problem';
@@ -23,7 +22,6 @@ export class CatalogPage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   protected readonly cart = inject(CartService);
-  protected readonly auth = inject(AuthService);
 
   protected readonly search = signal('');
   protected readonly page = signal(1);
@@ -31,7 +29,6 @@ export class CatalogPage implements OnInit {
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected readonly notice = signal('');
-  protected readonly needLogin = signal(false);
 
   private readonly retry$ = new BehaviorSubject(0);
 
@@ -82,13 +79,7 @@ export class CatalogPage implements OnInit {
   }
 
   protected add(p: Product): void {
-    // El carrito es por usuario: sin sesion no se puede agregar.
-    if (!this.auth.authenticated()) {
-      this.needLogin.set(true);
-      this.notice.set('Tenés que iniciar sesión para agregar productos al carrito.');
-      return;
-    }
-    this.needLogin.set(false);
+    // Sin sesion tambien se arma el carrito (queda en el navegador); el login se pide al continuar y ahi se une al del usuario.
     this.notice.set(this.cart.add(p) ? '' : 'No hay más stock disponible de ' + p.name);
   }
 

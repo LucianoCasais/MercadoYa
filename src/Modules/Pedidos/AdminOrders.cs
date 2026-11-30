@@ -47,8 +47,8 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             if (!TryParseStatus(status, out var s)) return (null, "El estado no es valido (Pendiente, Confirmado, Rechazado, Entregado o Cancelado).");
             filter = s;
         }
-        page = Math.Max(page, 1);
-        pageSize = pageSize is < 1 or > MaxPageSize ? DefaultPageSize : pageSize;
+        // Mismo tope de pagina que el catalogo: sin el, (page - 1) * pageSize desborda el int y PostgreSQL responde 500 (OFFSET negativo).
+        (page, pageSize) = Paging.Normalize(page, pageSize, DefaultPageSize, MaxPageSize);
 
         var (items, total) = await orders.ListAsync(filter, page, pageSize, ct);
         var summaries = items.Select(o => new AdminOrderSummary(o.Id, o.BuyerName, o.Status.ToString(), o.Reason?.ToString(),
@@ -75,7 +75,7 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
 
         if (to == OrderStatus.Cancelado)
         {
-            try { await stock.ReleaseAsync(order.Id, ct); }
+            try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogError(ex, "No se pudo liberar el stock al cancelar el pedido {OrderId}", order.Id);

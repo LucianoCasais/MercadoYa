@@ -127,6 +127,29 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
     }
 
     [Fact]
+    public async Task El_alta_acepta_una_imagen_servida_por_la_web_y_la_devuelve_en_el_catalogo()
+    {
+        var r = await Admin.PostAsJsonAsync("/api/v1/admin/products",
+            new { name = $"Con imagen {_tag}", description = "", priceCents = 5000, categoryId = await CategoryIdAsync(), imageUrl = " /img/productos/yerba-mate-1kg.svg ", initialStock = 1 });
+        var created = await r.Content.ReadFromJsonAsync<AdminProductDto>();
+        var publico = await Public.GetFromJsonAsync<JsonElement>($"/api/v1/products/{created!.Id}");
+
+        Assert.Equal(HttpStatusCode.Created, r.StatusCode);
+        Assert.Equal("/img/productos/yerba-mate-1kg.svg", created.ImageUrl);
+        Assert.Equal("/img/productos/yerba-mate-1kg.svg", publico.GetProperty("imageUrl").GetString());
+    }
+
+    [Fact]
+    public async Task El_alta_rechaza_una_ruta_de_imagen_que_sale_de_la_carpeta_de_productos()
+    {
+        var r = await Admin.PostAsJsonAsync("/api/v1/admin/products",
+            new { name = $"Ruta mala {_tag}", description = "", priceCents = 5000, categoryId = await CategoryIdAsync(), imageUrl = "/img/productos/../../index.html", initialStock = 1 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(["imageUrl"], (await ErrorsOf(r)).Keys);
+    }
+
+    [Fact]
     public async Task El_alta_sin_stock_inicial_no_registra_movimiento()
     {
         var p = await CreateAsync("Sin stock", stock: 0);

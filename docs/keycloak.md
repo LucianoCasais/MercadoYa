@@ -27,6 +27,7 @@ Keycloak es el **servidor de identidad**: guarda los usuarios y sus contraseñas
 | Usuarios de prueba | `admin@mercadoya.local` / `Admin123!` (rol `admin`) y `cliente@mercadoya.local` / `Cliente123!` (rol `cliente`). El admin no tiene el rol `cliente`: no puede comprar |
 | Tokens | De acceso: duran 5 minutos (`accessTokenLifespan` 300) |
 | `sslRequired` | `none`: solo para desarrollo local |
+| Idioma | Español: `internationalizationEnabled`, `supportedLocales: ["es"]` y `defaultLocale: "es"`. El login, el registro y los mensajes de error salen en español aunque el navegador pida otro idioma. Al haber un solo idioma, no aparece el selector |
 
 ### Clients
 
@@ -106,8 +107,10 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | "Invalid parameter: redirect_uri" en el login | La web corre en un puerto que el client `web` no tiene registrado | Ver "Correr la web en otro puerto" |
 | El worker no puede reservar ni cobrar y los pedidos terminan `StockNoDisponible` o `PagoNoDisponible` | Keycloak caído o secreto del worker distinto del del realm | Revisar `docker compose logs worker` y que `ORDERS_WORKER_SECRET` coincida con el realm |
 | Cambios del realm que no se aplican | El realm solo se importa la primera vez (con el volumen vacío) | `docker compose down -v && docker compose up -d --build` |
+| El login sale en inglés | La base de Keycloak se creó antes del 30/11, cuando el realm no tenía el idioma configurado | `docker compose down -v && docker compose up -d --build`. Para no borrar los datos: consola → realm **mercadoya** → *Realm settings* → *Localization* → activar *Internationalization*, dejar solo `es` y elegirlo como idioma por defecto |
 
 ## 7. Cómo se verificó
 
 - `SecurityTests` (`dotnet test`) recorre todos los endpoints con cada rol y con tokens inválidos: vencido, de otra audiencia, de otro emisor y con otra firma.
+- Idioma (30/11): con el realm importado en un Keycloak 26.0 limpio, la página de login pedida con `Accept-Language: en-US` responde `lang="es"`, "Inicia sesión en MercadoYa", "Contraseña", "Iniciar sesión" y "Regístrate", y una contraseña incorrecta muestra "Usuario o contraseña incorrectos.".
 - `tests/e2e/verificar_permisos.py` hace lo mismo contra el sistema levantado. Lee los endpoints del Swagger y prueba sin token, con token falsificado, como cliente, como worker y como admin. Resultado del 27/11: 9 de 9 endpoints de admin restringidos. Ver [`verificacion.md`](./verificacion.md), sección 1.2.

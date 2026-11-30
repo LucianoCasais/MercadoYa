@@ -55,8 +55,8 @@
     </div>
 
     <div class="fld">
-      <label for="imageUrl">URL de la imagen</label>
-      <input id="imageUrl" type="url" formControlName="imageUrl" placeholder="https://…" [maxlength]="limits.imageUrl" [attr.aria-invalid]="invalid('imageUrl')" aria-describedby="imageUrl-e" />
+      <label for="imageUrl">Imagen</label>
+      <input id="imageUrl" type="text" inputmode="url" formControlName="imageUrl" placeholder="https://… o /img/productos/archivo.svg" [maxlength]="limits.imageUrl" [attr.aria-invalid]="invalid('imageUrl')" aria-describedby="imageUrl-e" />
       <span class="err" id="imageUrl-e">{{ msg('imageUrl') }}</span>
       @if (previewUrl(); as url) {
         <img class="prev" [src]="url" alt="Vista previa de la imagen" />

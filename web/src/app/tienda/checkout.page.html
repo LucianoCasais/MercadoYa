@@ -10,26 +10,9 @@
   <div class="two">
     <div class="card form">
       @switch (step()) {
-        @case (1) {
-          <h2>1. Revisá tu carrito</h2>
-          <table>
-            <thead><tr><th>Producto</th><th>Precio</th><th>Cant.</th><th>Subtotal</th></tr></thead>
-            <tbody>
-              @for (l of cart.lines(); track l.productId) {
-                <tr>
-                  <td>{{ l.name }}</td>
-                  <td>{{ l.priceCents | money }}</td>
-                  <td>{{ l.quantity }}</td>
-                  <td>{{ l.priceCents * l.quantity | money }}</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-          <p><a routerLink="/tienda/carrito">Modificar el carrito</a></p>
-        }
         @case (2) {
           <h2>2. Datos del comprador</h2>
-          <p class="muted">Compraste con la cuenta con la que iniciaste sesión.</p>
+          <p class="muted">Comprás con la cuenta con la que iniciaste sesión.</p>
           <dl>
             <dt>Nombre</dt><dd>{{ auth.fullName() || auth.username() }}</dd>
             @if (auth.email()) {
@@ -53,7 +36,11 @@
       <p class="err" role="alert">{{ error() }}</p>
 
       <div class="nav">
-        <button class="btn o" type="button" [disabled]="step() === 1 || sending()" (click)="go(-1)">Atrás</button>
+        @if (step() === 2) {
+          <a class="btn o" routerLink="/tienda/carrito">Atrás</a>
+        } @else {
+          <button class="btn o" type="button" [disabled]="sending()" (click)="go(-1)">Atrás</button>
+        }
         @if (step() < 4) {
           <button class="btn" type="button" (click)="go(1)">Siguiente</button>
         } @else {

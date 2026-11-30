@@ -154,12 +154,19 @@ public static class InventarioModule
           .Produces(StatusCodes.Status200OK)
           .ProducesValidationProblem()
           .ProducesProblem(StatusCodes.Status409Conflict);
-        g.MapPost("/reservations/{orderId:guid}/release", async (Guid orderId, StockService s, CancellationToken ct) =>
-        { await s.ReleaseAsync(orderId, "Liberacion", ct); return Results.Ok(); })
+        g.MapPost("/reservations/{orderId:guid}/release", async (Guid orderId, StockService s, CancellationToken ct, string? reason = null) =>
+        {
+            // Motivo del movimiento: Liberacion (compensacion de la SAGA, por defecto) o Cancelacion (el admin cancela un pedido).
+            if (reason is not (null or "Liberacion" or "Cancelacion"))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo debe ser Liberacion o Cancelacion."] });
+            await s.ReleaseAsync(orderId, reason ?? "Liberacion", ct);
+            return Results.Ok();
+        })
          .WithTags("Interno - Stock")
          .WithSummary("Liberar el stock de un pedido")
-         .WithDescription("Uso interno del worker (compensación de la SAGA). Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces.")
-         .Produces(StatusCodes.Status200OK);
+         .WithDescription("Uso interno del worker (compensación de la SAGA). Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces. `reason` (opcional) es el motivo del movimiento: `Liberacion` (por defecto) o `Cancelacion`.")
+         .Produces(StatusCodes.Status200OK)
+         .ProducesValidationProblem();
         return app;
     }
 
