@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace MercadoYa.Modules.Catalogo;
 
 // ---- DTOs del ABM de productos (rol admin) ----
@@ -8,7 +10,7 @@ public sealed record UpdateProductRequest(string? Name, string? Description, lon
 public sealed record AdminProductDto(int Id, string Name, string Description, long PriceCents, int Stock, int CategoryId, string? ImageUrl, bool Active);
 
 /// Reglas de validacion del producto (las mismas que los CHECK de 02-mercadoya-schema.sql). Funcion pura: se prueba con xUnit.
-public static class ProductRules
+public static partial class ProductRules
 {
     public const int MaxNameLength = 150;
     public const int MaxDescriptionLength = 2000;
@@ -31,11 +33,23 @@ public static class ProductRules
         {
             var url = imageUrl.Trim();
             if (url.Length > MaxImageUrlLength) errors["imageUrl"] = [$"La URL admite hasta {MaxImageUrlLength} caracteres."];
-            else if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps))
-                errors["imageUrl"] = ["La imagen debe ser una URL http o https."];
+            else if (!IsLocalImagePath(url) && !IsHttpUrl(url))
+                errors["imageUrl"] = [ImageUrlError];
         }
         return errors;
     }
+
+    public const string ImageUrlError = "La imagen debe ser una URL http o https, o una ruta como /img/productos/yerba-mate-1kg.svg.";
+
+    /// Imagen servida por la web desde web/public/img/productos/. El patron es cerrado a proposito: una sola carpeta,
+    /// nombres en minuscula con guiones y extensiones de imagen. Asi no pasan "..", "//", barras invertidas ni "javascript:".
+    [GeneratedRegex(@"^/img/productos/[a-z0-9]+(-[a-z0-9]+)*\.(svg|png|jpg|jpeg|webp)\z")]
+    private static partial Regex LocalImagePath();
+
+    public static bool IsLocalImagePath(string url) => LocalImagePath().IsMatch(url);
+
+    private static bool IsHttpUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
 
     public static Dictionary<string, string[]> ValidateCreate(CreateProductRequest r)
     {

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cobertura del backend sin código generado. El comando para correrla está en docs/verificacion.md (sección 1).
+  Se excluye lo que genera el compilador en obj/ (clientes y servidores gRPC de payments.proto, generadores de código)
+  y todo lo marcado con [GeneratedCode]. Las líneas de los tests no se cuentan.
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Include>[MercadoYa.*]*</Include>
+          <Exclude>[MercadoYa.Tests]*</Exclude>
+          <ExcludeByFile>**/obj/**/*.cs</ExcludeByFile>
+          <ExcludeByAttribute>GeneratedCodeAttribute,ExcludeFromCodeCoverageAttribute</ExcludeByAttribute>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

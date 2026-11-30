@@ -164,7 +164,7 @@ Con **Nuevo producto** (o **Editar**) se abre el formulario:
 | **Precio ($)** (obligatorio) | Mayor a 0, con hasta 2 decimales |
 | **Stock inicial** (obligatorio, solo al crear) | Número entero entre 0 y 100.000. Después se cambia con **Ajustar stock** |
 | **Categoría** (obligatorio) | Se elige de la lista de categorías |
-| **URL de la imagen** | Opcional; debe empezar con `http://` o `https://`. Muestra una vista previa |
+| **Imagen** | Opcional. Una URL que empiece con `http://` o `https://`, o una imagen de la carpeta de la web, por ejemplo `/img/productos/yerba-mate-1kg.svg` (nombre en minúsculas con guiones; `.svg`, `.png`, `.jpg` o `.webp`). Muestra una vista previa |
 | **Activo** | Si está marcado, el producto se ve en la tienda |
 
 Los errores se marcan en cada campo ("Revisá los datos marcados"). Al terminar, **Crear producto** o **Guardar cambios**.
