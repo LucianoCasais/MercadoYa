@@ -14,24 +14,24 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 18 endpoints con cada rol) | **9 de 9** endpoints de admin: 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 2 internos solo aceptan al worker |
-| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (30/11) | **94,5 %** de líneas y 88,8 % de ramas (meta 50 %). Contando el código generado: 79,4 % |
+| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (01/12) | **94,6 %** de líneas y 88,4 % de ramas (meta 50 %). Contando el código generado: 73,1 % |
 | 0 errores críticos abiertos | Pruebas de fallo y E2E | Ninguno abierto; el único hallazgo (menor) ya está corregido (sección 4) |
 
-### Cobertura por proyecto (30/11/2026)
+### Cobertura por proyecto (01/12/2026)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
 | Inventario / Shared | 100 % | 100 % |
-| Payments | 98,9 % | 47,4 % |
-| Pedidos | 95,2 % | 77,1 % |
+| Payments | 98 % | 46 % |
+| Pedidos | 95,3 % | 69,7 % |
 | Catálogo | 94,7 % | 89,5 % |
 | API | 93,5 % | 93,5 % |
 | Worker | 68,8 % | 68,8 % |
-| **Total** | **94,5 %** (88,8 % de ramas) | 79,4 % (73,9 % de ramas) |
+| **Total** | **94,6 %** (88,4 % de ramas) | 73,1 % (66,8 % de ramas) |
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 355 tests, todos correctos (30/11). Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 381 tests, todos correctos (01/12). Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw

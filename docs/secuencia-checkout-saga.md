@@ -27,7 +27,7 @@ Comprar en MercadoYa involucra tres recursos que viven en lugares distintos: el 
 |---|---|---|---|
 | 1 | Crear el pedido en estado Pendiente y publicar `OrderRequested` | Marcar el pedido Rechazado | Header `Idempotency-Key` (índice único por usuario y clave) |
 | 2 | Reservar stock (todos los ítems en una sola transacción) | Liberar la reserva | `StockReservation` única por `orderId` y producto: repetir devuelve 200 sin descontar de nuevo |
-| 3 | Cobrar por gRPC (**punto de no retorno**) | No hay reembolso en el pago simulado | `PaymentRecord` único por `orderId`: repetir devuelve el mismo resultado |
+| 3 | Cobrar por gRPC (**punto de no retorno**) | Ninguna dentro de la compra. La devolución (`RefundOrder`) existe para cancelar después un pedido ya confirmado | `PaymentRecord` único por `orderId`: repetir devuelve el mismo resultado |
 | 4 | Confirmar el pedido | — | La actualización de estado solo aplica si el pedido sigue Pendiente |
 
 Una vez que el pago está aprobado se pasa el *pivote* de la SAGA: a partir de ahí ya no se compensa hacia atrás, solo se reintenta hacia adelante hasta confirmar. Como el cobro es idempotente, reintentar es seguro.
@@ -222,7 +222,7 @@ Los cambios de estado del pedido son condicionales (`UPDATE ... WHERE Status = '
 | Limitación | Detalle | Mejora posible |
 |---|---|---|
 | Ventana entre commit y publicación | Si la `api` cae justo después de guardar el pedido y antes de publicar, el pedido queda Pendiente sin mensaje | Patrón **Outbox** o un job que republique pedidos Pendiente antiguos |
-| Sin reembolso | El pago es simulado, así que no existe compensación del cobro | Paso de reembolso en `payments` si el pago fuese real |
+| Devolución sin conectar | `payments` ya devuelve cobros (`RefundOrder`), pero la cancelación del admin todavía no la llama: el pedido cancelado devuelve el stock y el cobro sigue `Aprobado` | Llamar a `RefundOrder` al cancelar y al vencer un pedido ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)) |
 | Orquestador único lógico | Todo el conocimiento del flujo está en el worker | Aceptable por la simplicidad; es la contracara de elegir orquestación |
 
 ## 11. Pruebas de la SAGA

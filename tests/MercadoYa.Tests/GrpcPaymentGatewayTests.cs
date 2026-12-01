@@ -212,6 +212,90 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
         Assert.Equal(StatusCode.FailedPrecondition, ex.Code);
     }
 
+    // ---- devolucion (IPaymentRefunds) ----
+
+    private static ResilientPaymentRefunds ResilientRefunds(IPaymentRefunds inner, TimeSpan? attemptTimeout = null) =>
+        new(inner, ResiliencePipelines.Create("payments-test", new ResilienceOptions(attemptTimeout ?? TimeSpan.FromSeconds(5), 3,
+            TimeSpan.FromMilliseconds(1), 0.5, 1000, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30))));
+
+    [Fact]
+    public async Task Devolucion_de_un_cobro_aprobado_llega_como_Refunded()
+    {
+        var gw = Gateway(_host.Server.CreateHandler());
+        var order = Guid.NewGuid();
+        await gw.ChargeAsync(order, 480000, CancellationToken.None);
+
+        var r = await gw.RefundAsync(order, 480000, CancellationToken.None);
+
+        Assert.Equal(RefundOutcome.Refunded, r);
+        Assert.Equal("Reembolsado", Assert.Single(await pg.RecordsOfAsync(order)).Status);
+    }
+
+    [Fact]
+    public async Task Devolucion_sin_cobro_llega_como_NothingCharged_y_el_cobro_posterior_se_rechaza()
+    {
+        var gw = Gateway(_host.Server.CreateHandler());
+        var order = Guid.NewGuid();
+
+        var r = await gw.RefundAsync(order, 480000, CancellationToken.None);
+        var late = await gw.ChargeAsync(order, 480000, CancellationToken.None);
+
+        Assert.Equal(RefundOutcome.NothingCharged, r);
+        Assert.Equal((PaymentOutcome.Rejected, "Pedido anulado antes del cobro"), (late.Outcome, late.Reason));
+    }
+
+    [Fact]
+    public async Task Devolucion_con_la_base_de_pagos_caida_devuelve_Unavailable_y_Polly_reintenta()
+    {
+        using var caido = new PaymentsHost("Host=127.0.0.1;Port=1;Database=payments;Username=x;Password=x;Timeout=2");
+        var counter = new CountingHandler(caido.Server.CreateHandler());
+        var tokens = new ServiceTokenProvider(new Factory(new KeycloakHandler(caido.Token("orders-worker"))),
+            new ServiceTokenOptions(TokenUrl, "orders-worker", "secreto"), TimeProvider.System);
+
+        var r = await ResilientRefunds(Gateway(counter, tokens, caido.Server.BaseAddress)).RefundAsync(Guid.NewGuid(), 1000, CancellationToken.None);
+
+        Assert.Equal(RefundOutcome.Unavailable, r);
+        Assert.Equal(4, counter.Calls);   // 1 intento + 3 reintentos
+    }
+
+    [Fact]
+    public async Task Devolucion_con_Payments_colgado_cuenta_como_timeout_y_se_reintenta()
+    {
+        var counter = new CountingHandler(new HangingHandler());
+
+        var r = await ResilientRefunds(Gateway(counter), attemptTimeout: TimeSpan.FromMilliseconds(100)).RefundAsync(Guid.NewGuid(), 1000, CancellationToken.None);
+
+        Assert.Equal(RefundOutcome.Unavailable, r);
+        Assert.Equal(4, counter.Calls);
+    }
+
+    [Fact]
+    public async Task Devolucion_con_token_de_otro_client_lanza_PermissionDenied_y_no_se_reintenta()
+    {
+        var counter = new CountingHandler(_host.Server.CreateHandler());
+        var gw = Gateway(counter, Tokens(azp: "web"));
+
+        var ex = await Assert.ThrowsAsync<PaymentGatewayException>(() => gw.RefundAsync(Guid.NewGuid(), 1000, CancellationToken.None));
+        var r = await ResilientRefunds(gw).RefundAsync(Guid.NewGuid(), 1000, CancellationToken.None);
+
+        Assert.Equal(StatusCode.PermissionDenied, ex.Code);
+        Assert.Equal(RefundOutcome.Unavailable, r);
+        Assert.Equal(2, counter.Calls);   // una llamada directa y una por el decorador: ninguna se reintento
+    }
+
+    [Fact]
+    public async Task Devolucion_por_otro_importe_lanza_FailedPrecondition()
+    {
+        var gw = Gateway(_host.Server.CreateHandler());
+        var order = Guid.NewGuid();
+        await gw.ChargeAsync(order, 480000, CancellationToken.None);
+
+        var ex = await Assert.ThrowsAsync<PaymentGatewayException>(() => gw.RefundAsync(order, 1000, CancellationToken.None));
+
+        Assert.Equal(StatusCode.FailedPrecondition, ex.Code);
+        Assert.Equal("Aprobado", Assert.Single(await pg.RecordsOfAsync(order)).Status);
+    }
+
     // ---- registro real del worker ----
 
     /// Keycloak (por host) y Payments en memoria detras de un solo handler: lo usan TODOS los HttpClient del contenedor de DI.
@@ -251,6 +335,22 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
         Assert.IsType<ResilientPaymentGateway>(gw);
         Assert.Equal(PaymentOutcome.Approved, r.Outcome);
         Assert.Single(await pg.RecordsOfAsync(order));
+    }
+
+    [Fact]
+    public async Task AddGrpcPaymentGateway_registra_tambien_la_devolucion_con_Polly()
+    {
+        await using var sp = WorkerServices(_host.Server.CreateHandler());
+        await using var scope = sp.CreateAsyncScope();
+        var order = Guid.NewGuid();
+        await scope.ServiceProvider.GetRequiredService<IPaymentGateway>().ChargeAsync(order, 480000, CancellationToken.None);
+
+        var refunds = scope.ServiceProvider.GetRequiredService<IPaymentRefunds>();
+        var r = await refunds.RefundAsync(order, 480000, CancellationToken.None);
+
+        Assert.IsType<ResilientPaymentRefunds>(refunds);
+        Assert.Equal(RefundOutcome.Refunded, r);
+        Assert.Equal("Reembolsado", Assert.Single(await pg.RecordsOfAsync(order)).Status);
     }
 
     [Fact]
