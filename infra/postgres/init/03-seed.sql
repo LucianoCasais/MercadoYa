@@ -142,8 +142,10 @@ FROM (VALUES
 JOIN catalogo."Category" t ON t."Name" = v.top AND t."ParentId" IS NULL
 JOIN catalogo."Category" s ON s."Name" = v.sub AND s."ParentId" = t."Id";
 
-INSERT INTO catalogo."Product" ("Name","Description","PriceCents","Stock","CategoryId")
-SELECT v.n, v.d, v.p, v.s, l."Id"
+-- ImageUrl: ilustracion en web/public/img/productos/<nombre en minusculas con guiones>.svg (misma regla que ProductRules.IsLocalImagePath).
+INSERT INTO catalogo."Product" ("Name","Description","PriceCents","Stock","CategoryId","ImageUrl")
+SELECT v.n, v.d, v.p, v.s, l."Id",
+       '/img/productos/' || trim(both '-' from regexp_replace(lower(translate(v.n, 'áéíóúñ', 'aeioun')), '[^a-z0-9]+', '-', 'g')) || '.svg'
 FROM (VALUES
   ('Yerba mate 1 kg','Yerba mate tradicional con palo',480000,12,'Almacén','Yerba y Café','Yerba mate'),
   ('Café molido 250 g','Café molido tostado',520000,20,'Almacén','Yerba y Café','Café'),

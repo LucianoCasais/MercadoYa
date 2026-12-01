@@ -1,6 +1,7 @@
 .card h4 { margin: 0; font-size: 16px; }
 .card h4 a { color: var(--ink); font-weight: 700; text-decoration: none; &:hover { color: var(--rt); text-decoration: underline; } }
-img.ph { width: 100%; object-fit: contain; }
+// Las ilustraciones son cuadradas: se muestran enteras, sin barras a los costados.
+img.ph { width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; }
 
 .grid > .card { display: flex; flex-direction: column; }
 .grid > .card .btn { margin-top: auto; }

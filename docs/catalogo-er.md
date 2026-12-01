@@ -85,3 +85,11 @@ WHERE r."ParentId" IS NULL ORDER BY 1, 2, 3;
 ```
 
 Para conectarse: `docker compose exec postgres psql -U mercadoya -d mercadoya`.
+
+## 7. Imágenes de producto
+
+Los 24 productos del seed traen una ilustración propia (vectorial, hecha para el proyecto; no son fotos ni imágenes de terceros) en `web/public/img/productos/`. La web la sirve desde `/img/productos/<nombre>.svg`, y el seed arma la ruta a partir del nombre del producto: minúsculas, sin tildes y con guiones (`Gaseosa cola 2,25 L` pasa a `gaseosa-cola-2-25-l.svg`). La misma regla la valida `ProductRules.IsLocalImagePath`, así que un producto nuevo del admin puede usar `/img/productos/<nombre>.svg` (también `.png`, `.jpg`, `.jpeg` o `.webp`) o una URL `http`/`https`.
+
+- **Sin imagen o imagen que no carga:** la tienda muestra el recuadro "Imagen" en lugar del icono roto.
+- **Caché:** nginx cachea las imágenes una semana (no tienen hash en el nombre, así que no se cachean "para siempre").
+- **Cambiar o agregar una imagen del seed:** copiar el archivo a `web/public/img/productos/` y, como el seed solo corre con la base vacía, recrear con `docker compose down -v` y `docker compose up -d --build`.

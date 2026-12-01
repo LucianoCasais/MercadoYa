@@ -20,7 +20,7 @@ public class AdminOrderServiceTests
         public Task SaveAsync(CancellationToken ct) { Saves++; return Task.CompletedTask; }
     }
 
-    private sealed class ScriptedStock(bool failRelease = false) : IStockClient
+    private sealed class ScriptedStock(bool failRelease = false, bool timeoutOnRelease = false) : IStockClient
     {
         public int Releases { get; private set; }
         public StockReleaseReason? LastReason { get; private set; }
@@ -34,6 +34,9 @@ public class AdminOrderServiceTests
         public Task ReleaseAsync(Guid orderId, CancellationToken ct)
         {
             Releases++;
+            ct.ThrowIfCancellationRequested();
+            // Timeout del HttpClient (5 s): llega como TaskCanceledException aunque nadie haya cancelado la request.
+            if (timeoutOnRelease) throw new TaskCanceledException("timeout", new TimeoutException());
             if (failRelease) throw new HttpRequestException("stock caido");
             return Task.CompletedTask;
         }
@@ -135,6 +138,25 @@ public class AdminOrderServiceTests
         var retry = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default);
         Assert.Equal(ChangeStatusOutcome.Changed, retry.Outcome);
         Assert.Equal(OrderStatus.Cancelado, o.Status);
+    }
+
+    [Fact]
+    public async Task Si_el_stock_tarda_mas_que_el_timeout_se_trata_como_liberacion_fallida_y_no_como_error_500()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var r = await Svc(repo, new ScriptedStock(timeoutOnRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default);
+        Assert.Equal(ChangeStatusOutcome.StockReleaseFailed, r.Outcome);
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.Equal(0, repo.Saves);
+    }
+
+    [Fact]
+    public async Task Si_cancela_quien_llama_la_cancelacion_se_propaga_y_no_se_registra_como_fallo_de_stock()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        using var cts = new CancellationTokenSource(); cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", cts.Token));
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
     }
 
     // ---- listado ----

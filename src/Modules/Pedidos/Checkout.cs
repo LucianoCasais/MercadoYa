@@ -192,7 +192,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task<StockReserveOutcome> ReserveAsync(Order order, IReadOnlyList<OrderLineRequest> lines, CancellationToken ct)
     {
         try { return await stock.ReserveAsync(order.Id, lines, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Fallo la reserva de stock del pedido {OrderId}", order.Id);
             return StockReserveOutcome.Unavailable;
@@ -202,7 +202,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task<PaymentResult> ChargeAsync(Order order, CancellationToken ct)
     {
         try { return await payments.ChargeAsync(order.Id, order.TotalCents, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Fallo el cobro del pedido {OrderId}", order.Id);
             return new PaymentResult(PaymentOutcome.Unavailable, "Servicio de pagos no disponible");
@@ -212,7 +212,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task ReleaseSafelyAsync(Guid orderId, CancellationToken ct)
     {
         try { await stock.ReleaseAsync(orderId, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Compensacion fallida: en la SAGA asincrona (dia 8+) esto deja el mensaje sin ack para reintentarlo.
             logger.LogError(ex, "No se pudo liberar el stock del pedido {OrderId}", orderId);

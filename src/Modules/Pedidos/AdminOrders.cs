@@ -76,7 +76,7 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
         if (to == OrderStatus.Cancelado)
         {
             try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 logger.LogError(ex, "No se pudo liberar el stock al cancelar el pedido {OrderId}", order.Id);
                 return new(ChangeStatusOutcome.StockReleaseFailed, Detail: "No se pudo liberar el stock, el pedido no se cancelo. Reintenta.");
