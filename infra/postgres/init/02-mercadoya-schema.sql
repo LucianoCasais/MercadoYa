@@ -68,6 +68,24 @@ CREATE INDEX ix_order_status ON pedidos."Order" ("Status", "CreatedAt" DESC);
 -- El barredor del worker busca solo pedidos Pendiente sin publicar hace un rato: indice parcial, chico aunque haya muchos pedidos.
 CREATE INDEX ix_order_pending ON pedidos."Order" ("PublishedAt") WHERE "Status" = 'Pendiente';
 
+-- Historial de estados: una fila por cada cambio del pedido, el alta incluida ("FromStatus" NULL). Responde "que paso con este pedido,
+-- quien lo cambio y cuando". La SAGA lo escribe en la MISMA sentencia que cambia el estado (CTE con UPDATE ... RETURNING), asi que el
+-- estado y su historial no pueden quedar desparejos; la API (alta, admin, checkout sincrono) lo escribe en la misma transaccion.
+-- Quien: Cliente (el comprador), Admin (el panel) o Sistema (la SAGA del worker o el checkout sincrono de la API).
+CREATE TABLE pedidos."OrderStatusHistory" (
+  "Id"         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  "OrderId"    uuid NOT NULL REFERENCES pedidos."Order"("Id") ON DELETE CASCADE,
+  "FromStatus" varchar(12) CHECK ("FromStatus" IN ('Pendiente','Confirmado','Rechazado','Entregado','Cancelado')),
+  "ToStatus"   varchar(12) NOT NULL CHECK ("ToStatus" IN ('Pendiente','Confirmado','Rechazado','Entregado','Cancelado')),
+  "Reason"     varchar(20) CHECK ("Reason" IN ('SinStock','StockNoDisponible','PagoFallido','PagoNoDisponible','BrokerNoDisponible','Vencido')),
+  "ActorType"  varchar(10) NOT NULL CHECK ("ActorType" IN ('Cliente','Admin','Sistema')),
+  "ActorName"  varchar(150) NOT NULL,                    -- nombre del token (cliente o admin) o del componente (SAGA, checkout)
+  "CreatedAt"  timestamptz NOT NULL DEFAULT now(),
+  CHECK (("FromStatus" IS NULL) = ("ToStatus" = 'Pendiente')),   -- sin estado anterior solo en el alta
+  CHECK (("ToStatus" = 'Rechazado') = ("Reason" IS NOT NULL))    -- el motivo acompana al rechazo, igual que en "Order"
+);
+CREATE INDEX ix_orderhistory_order ON pedidos."OrderStatusHistory" ("OrderId", "Id");   -- el historial se lee por pedido, en orden de escritura
+
 CREATE TABLE pedidos."OrderItem" (
   "OrderId"        uuid NOT NULL REFERENCES pedidos."Order"("Id") ON DELETE CASCADE,
   "ProductId"      integer NOT NULL,                      -- solo identificador: sin FK entre modulos

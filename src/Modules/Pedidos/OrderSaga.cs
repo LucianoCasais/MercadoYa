@@ -24,13 +24,18 @@ public interface ISagaOrderStore
 
 /// SAGA del checkout (orquestada por el worker). Se ejecuta una vez por mensaje OrderRequested:
 ///   1. Lee el pedido de la BD (los items y el total NO se toman del mensaje: la BD es la fuente de verdad).
-///      - ya Confirmado/Entregado/Cancelado -> mensaje duplicado, ack.
+///      - ya Confirmado -> mensaje duplicado: se vuelve a confirmar la reserva de stock (idempotente), por si la anterior fallo, y ack.
+///      - ya Entregado/Cancelado -> mensaje duplicado, ack.
 ///      - ya Rechazado -> reentrega: se repite la compensacion (liberar stock y, si venció, devolver el cobro; los dos idempotentes)
 ///        por si la anterior fallo, y ack.
 ///      - Pendiente hace mas de PendingOrderPolicy.ExpireAfter (15 min) -> vence: Rechazado (Vencido) y compensa.
 ///   2. Reserva stock (idempotente por pedido): sin stock -> Rechazado(SinStock); error -> Rechazado(StockNoDisponible).
-///   3. Cobra (Payments, idempotente por pedido): Aprobado -> Confirmado; Rechazado -> libera stock + Rechazado(PagoFallido);
-///      caido o lento -> libera stock + Rechazado(PagoNoDisponible).
+///   3. Cobra (Payments, idempotente por pedido): Aprobado -> Confirmado y despues la reserva de stock pasa a Confirmada (venta
+///      concretada: desde ahi la compensacion no puede devolver ese stock, solo la cancelacion del admin); Rechazado -> libera stock
+///      + Rechazado(PagoFallido); caido o lento -> libera stock + Rechazado(PagoNoDisponible).
+/// La reserva se confirma DESPUES de confirmar el pedido, no antes: un pedido que otro worker venza mientras se cobra nunca queda
+/// con una reserva Confirmada que la compensacion no pueda devolver. Si la confirmacion falla se pide reintentar: el mensaje vuelve,
+/// ve el pedido Confirmado y repite solo la confirmacion de la reserva.
 /// Al rechazar se finaliza el pedido PRIMERO y despues se libera el stock: si el worker muere o la liberacion falla, el mensaje se
 /// reentrega, ve el pedido Rechazado y repite la liberacion. Nunca se reserva de nuevo un pedido ya rechazado.
 /// Los cambios de estado son condicionales (solo desde Pendiente): de dos workers que procesen el mismo pedido, gana uno.
@@ -80,6 +85,9 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
                 break;
             case OrderStatus.Rechazado:
                 return await CompensateAsync(order.Id, order.TotalCents, order.Reason, ct);   // reentrega: asegura que el stock quedo liberado
+            case OrderStatus.Confirmado:
+                logger.LogInformation("El pedido {OrderId} ya esta Confirmado; mensaje duplicado, se asegura la reserva de stock", orderId);
+                return await ConfirmReservationAsync(orderId, ct);   // reentrega: asegura que la reserva quedo Confirmada
             default:
                 logger.LogInformation("El pedido {OrderId} ya esta {Status}; mensaje duplicado, se ignora", orderId, order.Status);
                 return MessageDisposition.Ack;
@@ -101,13 +109,12 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
         {
             case PaymentOutcome.Approved:
                 if (await orders.TryFinalizeAsync(orderId, OrderStatus.Confirmado, null, ct))
-                    logger.LogInformation("Pedido {OrderId} confirmado", orderId);
-                else
                 {
-                    logger.LogInformation("El pedido {OrderId} ya lo habia finalizado otro proceso", orderId);
-                    return await ReleaseIfRejectedAsync(orderId, ct);   // si lo vencieron mientras se cobraba, la reserva de este worker sobra
+                    logger.LogInformation("Pedido {OrderId} confirmado", orderId);
+                    return await ConfirmReservationAsync(orderId, ct);
                 }
-                return MessageDisposition.Ack;
+                logger.LogInformation("El pedido {OrderId} ya lo habia finalizado otro proceso", orderId);
+                return await ReleaseIfRejectedAsync(orderId, ct);   // si lo vencieron mientras se cobraba, la reserva de este worker sobra
             case PaymentOutcome.Rejected:
                 return await RejectAsync(orderId, RejectionReason.PagoFallido, releaseStock: true, ct);
             default:
@@ -170,6 +177,25 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
     {
         var current = await orders.FindForSagaAsync(orderId, ct);
         return current?.Status == OrderStatus.Rechazado ? await ReleaseAsync(orderId, ct) : MessageDisposition.Ack;
+    }
+
+    /// El pedido ya esta Confirmado: su reserva de stock pasa de Reservada a Confirmada (idempotente). Si Inventario no responde se
+    /// pide reintentar; el pedido ya quedo bien (el stock esta descontado y el admin puede cancelarlo igual), solo falta la marca.
+    /// Que la reserva no exista o ya este liberada no tiene arreglo reintentando: se registra el error y se confirma el mensaje.
+    private async Task<MessageDisposition> ConfirmReservationAsync(Guid orderId, CancellationToken ct)
+    {
+        try
+        {
+            var outcome = await stock.ConfirmAsync(orderId, ct);
+            if (outcome != StockConfirmOutcome.Confirmed)
+                logger.LogError("El pedido {OrderId} esta Confirmado pero su reserva de stock no se pudo confirmar: {Outcome}", orderId, outcome);
+            return MessageDisposition.Ack;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo confirmar la reserva de stock del pedido {OrderId}; se reintenta", orderId);
+            return MessageDisposition.Requeue;
+        }
     }
 
     private async Task<MessageDisposition> ReleaseAsync(Guid orderId, CancellationToken ct)

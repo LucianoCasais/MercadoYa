@@ -308,6 +308,36 @@
         },
         "type": "object"
       },
+      "OrderStatusChangeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "actorName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "to": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ProblemDetails": {
         "additionalProperties": {},
         "properties": {
@@ -612,6 +642,62 @@
           }
         ],
         "summary": "Ver un pedido",
+        "tags": [
+          "Admin - Pedidos"
+        ]
+      }
+    },
+    "/api/v1/admin/orders/{id}/history": {
+      "get": {
+        "description": "Una entrada por cada cambio de estado, de la más vieja a la más nueva: el alta del pedido (sin estado anterior), su confirmación o rechazo (con el motivo) y los cambios del admin. Cada entrada indica quién lo hizo: el cliente, un admin (con su nombre) o el sistema (la SAGA del worker o el checkout de la API).\n\n**Acceso:** solo el rol `admin`.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrderStatusChangeResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."
+          },
+          "403": {
+            "description": "El token es válido pero su rol no tiene permiso para esta operación."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Historial de estados de un pedido",
         "tags": [
           "Admin - Pedidos"
         ]

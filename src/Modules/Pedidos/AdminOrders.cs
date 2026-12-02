@@ -9,6 +9,9 @@ public sealed record AdminOrderSummary(Guid Id, string BuyerName, string Status,
 public sealed record AdminOrderPage(IReadOnlyList<AdminOrderSummary> Items, int Page, int PageSize, int Total);
 /// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado".
 public sealed record ChangeOrderStatusRequest(string? Status);
+/// Una fila del historial de estados (GET /admin/orders/{id}/history). From es null en el alta del pedido; ActorType es Cliente,
+/// Admin o Sistema y ActorName el nombre de la persona o del componente.
+public sealed record OrderStatusChangeResponse(string? From, string To, string? Reason, string ActorType, string ActorName, DateTimeOffset At);
 
 /// Puerto de acceso de admin a los pedidos (de cualquier usuario). Lo implementa EfOrderRepository.
 public interface IAdminOrderRepository
@@ -17,6 +20,8 @@ public interface IAdminOrderRepository
     Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct);
     /// Pedido con sus items, rastreado para poder guardarlo despues de cambiarle el estado.
     Task<Order?> FindAsync(Guid orderId, CancellationToken ct);
+    /// Historial de estados del pedido, en el orden en que se escribio (del mas viejo al mas nuevo); null si el pedido no existe.
+    Task<IReadOnlyList<OrderStatusChange>?> HistoryAsync(Guid orderId, CancellationToken ct);
     Task SaveAsync(CancellationToken ct);
 }
 
@@ -64,7 +69,16 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
         return order is null ? null : CheckoutService.ToResponse(order);
     }
 
-    public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct)
+    /// Historial de estados del pedido (quien lo cambio, de que estado a cual, por que motivo y cuando); null si no existe.
+    public async Task<IReadOnlyList<OrderStatusChangeResponse>?> HistoryAsync(Guid orderId, CancellationToken ct)
+    {
+        var history = await orders.HistoryAsync(orderId, ct);
+        return history?.Select(h => new OrderStatusChangeResponse(h.FromStatus?.ToString(), h.ToStatus.ToString(), h.Reason?.ToString(),
+            h.ActorType.ToString(), h.ActorName, h.CreatedAt)).ToList();
+    }
+
+    /// adminName es el nombre del admin que hace el cambio (sale de su token); queda en el historial del pedido.
+    public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct, string? adminName = null)
     {
         if (!TryParseStatus(requested, out var to) || to is not (OrderStatus.Entregado or OrderStatus.Cancelado))
             return new(ChangeStatusOutcome.InvalidStatus, Detail: "El estado debe ser Entregado o Cancelado.");
@@ -87,7 +101,7 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             }
         }
 
-        order.TryTransition(to);
+        order.TryTransition(to, actor: OrderActor.Admin(adminName));
         await orders.SaveAsync(ct);
         return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order));
     }

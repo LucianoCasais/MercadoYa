@@ -34,6 +34,14 @@ public class CheckoutServiceTests
     {
         public int Reserves { get; private set; }
         public int Releases { get; private set; }
+        public int Confirms { get; private set; }
+        public bool ThrowOnConfirm { get; set; }
+        public Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct)
+        {
+            Confirms++;
+            if (ThrowOnConfirm) throw new HttpRequestException("stock caido");
+            return Task.FromResult(StockConfirmOutcome.Confirmed);
+        }
         public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct)
         {
             Reserves++;
@@ -81,6 +89,89 @@ public class CheckoutServiceTests
         Assert.Equal(1, stock.Reserves);
         Assert.Equal(1, pay.Charges);
         Assert.Equal(0, stock.Releases);
+    }
+
+    [Fact]
+    public async Task Compra_aprobada_confirma_la_reserva_de_stock_despues_de_confirmar_el_pedido()
+    {
+        var stock = new ScriptedStock();
+        await Build(new InMemoryOrders(), stock, new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal(1, stock.Confirms);
+    }
+
+    [Fact]
+    public async Task Si_no_se_puede_confirmar_la_reserva_el_pedido_igual_queda_Confirmado()
+    {
+        var stock = new ScriptedStock { ThrowOnConfirm = true };
+        var r = await Build(new InMemoryOrders(), stock, new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Confirmado", r.Order!.Status);   // el stock ya esta descontado: la marca Confirmada se puede perder sin deshacer la compra
+        Assert.Equal(0, stock.Releases);
+    }
+
+    [Theory]
+    [InlineData(PaymentOutcome.Rejected)]
+    [InlineData(PaymentOutcome.Unavailable)]
+    public async Task Una_compra_rechazada_no_confirma_la_reserva(PaymentOutcome outcome)
+    {
+        var stock = new ScriptedStock();
+        await Build(new InMemoryOrders(), stock, new ScriptedPayments(outcome)).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal(0, stock.Confirms);
+        Assert.Equal(1, stock.Releases);
+    }
+
+    // ---- historial de estados (B3) ----
+    [Fact]
+    public async Task Compra_aprobada_deja_en_el_historial_el_alta_del_cliente_y_la_confirmacion_del_checkout()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(), new ScriptedPayments())
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None, buyerName: "Ana Gomez");
+
+        var history = Assert.Single(orders.Saved).History;
+        Assert.Equal(2, history.Count);
+        Assert.Null(history[0].FromStatus);
+        Assert.Equal(OrderStatus.Pendiente, history[0].ToStatus);
+        Assert.Equal(OrderActorType.Cliente, history[0].ActorType);
+        Assert.Equal("Ana Gomez", history[0].ActorName);
+        Assert.Equal(OrderStatus.Pendiente, history[1].FromStatus);
+        Assert.Equal(OrderStatus.Confirmado, history[1].ToStatus);
+        Assert.Equal(OrderActorType.Sistema, history[1].ActorType);
+        Assert.Equal("Checkout (API)", history[1].ActorName);
+    }
+
+    [Fact]
+    public async Task Compra_sin_nombre_en_el_token_figura_como_Cliente_en_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal("Cliente", Assert.Single(orders.Saved).History[0].ActorName);
+    }
+
+    [Fact]
+    public async Task Compra_rechazada_deja_el_motivo_en_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(StockReserveOutcome.InsufficientStock), new ScriptedPayments())
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        var last = Assert.Single(orders.Saved).History.Last();
+        Assert.Equal(OrderStatus.Rechazado, last.ToStatus);
+        Assert.Equal(RejectionReason.SinStock, last.Reason);
+    }
+
+    [Fact]
+    public async Task Un_reintento_con_la_misma_clave_no_duplica_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        var svc = Build(orders, new ScriptedStock(), new ScriptedPayments());
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        var before = Assert.Single(orders.Saved).History.Count;
+
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal(before, Assert.Single(orders.Saved).History.Count);
     }
 
     [Fact]

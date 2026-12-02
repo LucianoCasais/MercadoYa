@@ -80,6 +80,28 @@
                     </tbody>
                     <tfoot><tr><td colspan="3">Total</td><td class="num">{{ detail()!.totalCents | money }}</td></tr></tfoot>
                   </table>
+                  <h3 class="hist-title">Historial de estados</h3>
+                  @if (historyError()) {
+                    <p class="err" role="alert">{{ historyError() }}</p>
+                  } @else if (!history()) {
+                    <p class="muted" aria-busy="true">Cargando historial…</p>
+                  } @else if (!history()!.length) {
+                    <p class="muted">Este pedido no tiene historial registrado.</p>
+                  } @else {
+                    <table class="items hist">
+                      <thead><tr><th>Fecha</th><th>Cambio</th><th>Motivo</th><th>Quién</th></tr></thead>
+                      <tbody>
+                        @for (h of history()!; track $index) {
+                          <tr>
+                            <td class="muted">{{ h.at | date: 'dd/MM/yyyy HH:mm:ss' }}</td>
+                            <td>{{ h.from ? h.from + ' → ' + h.to : 'Alta del pedido (' + h.to + ')' }}</td>
+                            <td>{{ reasonText(h.reason) || '—' }}</td>
+                            <td>{{ actorText(h) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  }
                 }
               </td>
             </tr>

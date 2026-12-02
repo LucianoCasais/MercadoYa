@@ -84,7 +84,7 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 
 ## 7. Datos
 
-- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem). Cada módulo tiene su propio `DbContext`. No hay migraciones: los scripts de `infra/postgres/init/` son la fuente de verdad del esquema (detalle en [`catalogo-er.md`](./catalogo-er.md)).
+- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem y OrderStatusHistory, el historial de estados de cada pedido). Cada módulo tiene su propio `DbContext`. No hay migraciones: los scripts de `infra/postgres/init/` son la fuente de verdad del esquema (detalle en [`catalogo-er.md`](./catalogo-er.md)).
 - **BD `payments`:** `PaymentRecord` con `OrderId` único. Es propiedad exclusiva del servicio de pagos (*base de datos por servicio*).
 - Importes en centavos (`long`).
 - **Consistencia:** el stock es consistente (se resuelve con una transacción en la base de datos). El resultado final del pedido es **eventualmente consistente**: entre el `202 Accepted` y el estado final hay una ventana asíncrona. Detalle en [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md).

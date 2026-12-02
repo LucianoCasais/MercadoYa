@@ -18,6 +18,8 @@ El comportamiento esperado de cada escenario está en [secuencia-checkout-saga.m
 | Mensaje ilegible | `OrderSagaRabbitTests.Un_mensaje_ilegible_...` | Va directo a `orders.dead`, sin reintentos |
 | Compensación que nunca funciona | `OrderSagaRabbitTests.Si_la_compensacion_nunca_funciona_...` | Reintentos hasta `x-delivery-limit` y después `orders.dead` |
 | RabbitMQ caído al crear el pedido | `OrderSagaRabbitTests.Con_RabbitMQ_caido_...` y `CheckoutAsyncTests` | El publisher falla enseguida (sin colgar la request); el checkout responde 503 y deja el pedido Rechazado (BrokerNoDisponible) |
+| Reserva confirmada tras el cobro | `OrderSagaProcessorTests.Despues_de_confirmar_...`, `..._Inventario_no_responde_al_confirmar_...` y `LastStockSagaTests.Un_pedido_confirmado_deja_su_reserva_Confirmada_...` | La reserva pasa a `Confirmada` después de confirmar el pedido; si Inventario falla, el mensaje se reentrega y repite solo esa confirmación, sin reservar ni cobrar de nuevo |
+| Historial de estados | `OrderHistoryStoreTests`, `OrderStateMachineTests`, `CheckoutServiceTests` | Cada cambio deja su fila con quién y por qué; dos workers a la vez dejan una sola; las restricciones de la tabla rechazan filas incoherentes |
 | Stock o Payments lentos o caídos | `ResilienceTests`, `OrderSagaProcessorTests` | Reintentos, circuit breaker y mapeo a `StockNoDisponible` / `PagoNoDisponible` |
 
 Los tests con `Category=Integracion` usan contenedores descartables (PostgreSQL y RabbitMQ con Testcontainers), así que necesitan Docker.
@@ -140,6 +142,22 @@ Igual que la prueba anterior pero con el plazo de vencimiento corto (60 s en lug
      ```
 7. Volver a los plazos normales: `Remove-Item Env:ORDERS_SWEEP_INTERVAL_SECONDS, Env:ORDERS_REPUBLISH_AFTER_SECONDS, Env:ORDERS_EXPIRE_AFTER_SECONDS` y `docker compose up -d worker`.
 
+### 2.10 Compra confirmada: reserva e historial
+
+No rompe nada: comprueba que la venta deja su marca en el stock y que el panel muestra quién hizo cada cambio.
+
+1. Comprar un producto desde la web (usuario cliente).
+2. Ver la reserva: debe figurar `Confirmada` (no `Reservada`).
+   ```powershell
+   'SELECT left("OrderId"::text,8) AS pedido, "ProductId", "Quantity", "Status" FROM catalogo."StockReservation" ORDER BY "CreatedAt" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   ```
+3. En el panel de administración, abrir el pedido con **Ver detalle**: el historial muestra "Alta del pedido (Pendiente)" a nombre del cliente y "Pendiente → Confirmado" a nombre de `Sistema: SAGA (worker)`.
+4. Cancelar el pedido desde el panel y volver a abrir el detalle: aparece "Confirmado → Cancelado" a nombre de `Admin:` con tu nombre.
+5. **Esperado:** la reserva pasó a `Liberada` (repetir la consulta del paso 2), el stock del producto volvió a su valor anterior y, en la base, el historial tiene tres filas del pedido:
+   ```powershell
+   'SELECT left("OrderId"::text,8) AS pedido, "FromStatus", "ToStatus", "Reason", "ActorType", "ActorName" FROM pedidos."OrderStatusHistory" ORDER BY "Id" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   ```
+
 ## 3. Registro de resultados
 
 Cada escenario se comprueba de dos maneras: el test automático (sección 1) y la prueba manual con el sistema completo (sección 2). La columna *Manual* se completa con fecha y resultado cada vez que se corre; la verificación desde cero del 25/11 (checklist E2E, [verificacion.md](verificacion.md)) cubrió los escenarios que figuran con esa fecha.
@@ -155,6 +173,7 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.7 Payments caído al cancelar | `AdminOrderServiceTests` (devolución, `Unavailable` y reintento) | OK | 02/12 | Resultado según lo esperado: con `payments` apagado el pedido sigue `Confirmado` y el stock no cambia; al volver `payments`, cancelar lo pasa a `Cancelado` |
 | 2.8 Pedido sin mensaje | `PendingOrderSweeperTests`, `OrderSagaStoreTests` (reclamo con `SKIP LOCKED`) | OK | 02/12 | Resultado según lo esperado: con la cola purgada, al encender el worker el barredor volvió a publicar el pedido (`se volvio a publicar`, ~2 s después de arrancar) y la SAGA lo confirmó 2 s más tarde. Lo republicó una sola réplica |
 | 2.9 Pedido que vence | `OrderSagaProcessorTests` (vencimiento, compensación y carrera con otro worker) | OK | 02/12 | Resultado según lo esperado: el pedido quedó `Rechazado` por `Vencido`, el registro de Pagos quedó `Anulado` y el stock no cambió |
+| 2.10 Reserva confirmada e historial | `OrderSagaProcessorTests`, `LastStockSagaTests`, `OrderHistoryStoreTests` | OK | 02/12 | Resultado según lo esperado: la reserva quedó `Confirmada` al comprar y `Liberada` al cancelar. El historial del pedido tuvo tres filas: el alta a nombre del cliente, `Pendiente → Confirmado` a nombre de `SAGA (worker)` y `Confirmado → Cancelado` a nombre del admin |
 
 Estado de la cola de errores al cerrar cada corrida: `orders.dead` debe estar en 0 (sección 4).
 

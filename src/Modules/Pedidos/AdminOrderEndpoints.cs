@@ -30,10 +30,18 @@ public static class AdminOrderEndpoints
             .Produces<OrderResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // Historial de estados: quien cambio el pedido, de que estado a cual, por que motivo y cuando.
+        g.MapGet("/{id:guid}/history", async (Guid id, AdminOrderService svc, CancellationToken ct) =>
+            await svc.HistoryAsync(id, ct) is { } history ? Results.Ok(history) : NotFound(id))
+            .WithSummary("Historial de estados de un pedido")
+            .WithDescription("Una entrada por cada cambio de estado, de la más vieja a la más nueva: el alta del pedido (sin estado anterior), su confirmación o rechazo (con el motivo) y los cambios del admin. Cada entrada indica quién lo hizo: el cliente, un admin (con su nombre) o el sistema (la SAGA del worker o el checkout de la API).")
+            .Produces<IReadOnlyList<OrderStatusChangeResponse>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         // Confirmado -> Entregado | Cancelado (cancelar devuelve el cobro y libera el stock).
-        g.MapPatch("/{id:guid}/status", async (Guid id, ChangeOrderStatusRequest body, AdminOrderService svc, CancellationToken ct) =>
+        g.MapPatch("/{id:guid}/status", async (Guid id, ChangeOrderStatusRequest body, HttpContext http, AdminOrderService svc, CancellationToken ct) =>
         {
-            var r = await svc.ChangeStatusAsync(id, body.Status, ct);
+            var r = await svc.ChangeStatusAsync(id, body.Status, ct, BuyerInfo.From(http.User));
             return r.Outcome switch
             {
                 ChangeStatusOutcome.Changed => Results.Ok(r.Order),

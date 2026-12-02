@@ -1262,6 +1262,46 @@
           }
         },
         {
+          "name": "Historial de estados del pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"La primera entrada es el alta, sin estado anterior\", () => {",
+                  "  const h = pm.response.json();",
+                  "  pm.expect(h).to.be.an(\"array\").that.is.not.empty;",
+                  "  pm.expect(h[0].from).to.eql(null);",
+                  "  pm.expect(h[0].to).to.eql(\"Pendiente\");",
+                  "  pm.expect(h[0].actorType).to.eql(\"Cliente\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/orders/{{orderId}}/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "orders",
+                "{{orderId}}",
+                "history"
+              ]
+            },
+            "description": "Una entrada por cada cambio de estado, de la más vieja a la más nueva: quién lo hizo (cliente, admin o sistema), de qué estado a cuál, el motivo si fue un rechazo y cuándo."
+          }
+        },
+        {
           "name": "Marcar entregado",
           "event": [
             {

@@ -17,6 +17,8 @@ public class AdminOrderServiceTests
             return Task.FromResult<(IReadOnlyList<Order>, int)>((q.Skip((page - 1) * pageSize).Take(pageSize).ToList(), q.Count));
         }
         public Task<Order?> FindAsync(Guid orderId, CancellationToken ct) => Task.FromResult(orders.FirstOrDefault(o => o.Id == orderId));
+        public Task<IReadOnlyList<OrderStatusChange>?> HistoryAsync(Guid orderId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<OrderStatusChange>?>(orders.FirstOrDefault(o => o.Id == orderId)?.History.ToList());
         public Task SaveAsync(CancellationToken ct) { Saves++; return Task.CompletedTask; }
     }
 
@@ -266,6 +268,70 @@ public class AdminOrderServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             Svc(repo, new ScriptedStock(), new ScriptedRefunds()).ChangeStatusAsync(o.Id, "Cancelado", cts.Token));
         Assert.Equal(OrderStatus.Confirmado, o.Status);
+    }
+
+    // ---- historial de estados ----
+    [Fact]
+    public async Task Cancelar_deja_en_el_historial_el_cambio_con_el_nombre_del_admin()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default, adminName: "Luciano Casais");
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+
+        var last = (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Last();
+        Assert.Equal("Confirmado", last.From);
+        Assert.Equal("Cancelado", last.To);
+        Assert.Null(last.Reason);
+        Assert.Equal("Admin", last.ActorType);
+        Assert.Equal("Luciano Casais", last.ActorName);
+    }
+
+    [Fact]
+    public async Task Sin_nombre_en_el_token_el_historial_dice_Admin()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Entregado", default);
+        Assert.Equal("Admin", (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Last().ActorName);
+    }
+
+    [Fact]
+    public async Task Un_cambio_que_no_se_hace_no_deja_nada_en_el_historial()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var before = (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Count;
+
+        await Svc(repo, new ScriptedStock(failRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, "Admin Uno");   // stock caido
+        await Svc(repo, new ScriptedStock(), new ScriptedRefunds(RefundOutcome.Unavailable)).ChangeStatusAsync(o.Id, "Cancelado", default, "Admin Uno");   // Pagos caido
+        await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Confirmado", default, "Admin Uno");   // estado no permitido
+
+        Assert.Equal(before, (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Count);
+    }
+
+    [Fact]
+    public async Task El_historial_cuenta_el_pedido_de_punta_a_punta_con_el_motivo_del_rechazo()
+    {
+        var o = new Order { UserId = "u1", BuyerName = "Cliente Prueba", TotalCents = 1000, IdempotencyKey = "k" };
+        o.RecordCreation(OrderActor.Cliente(o.BuyerName));
+        Assert.True(o.TryTransition(OrderStatus.Rechazado, RejectionReason.Vencido, OrderActor.Saga));
+
+        var history = (await Svc(new InMemoryAdminOrders(o), new ScriptedStock()).HistoryAsync(o.Id, default))!;
+        Assert.Equal(2, history.Count);
+        Assert.Null(history[0].From);
+        Assert.Equal("Pendiente", history[0].To);
+        Assert.Null(history[0].Reason);
+        Assert.Equal("Cliente", history[0].ActorType);
+        Assert.Equal("Cliente Prueba", history[0].ActorName);
+        Assert.Equal("Pendiente", history[1].From);
+        Assert.Equal("Rechazado", history[1].To);
+        Assert.Equal("Vencido", history[1].Reason);
+        Assert.Equal("Sistema", history[1].ActorType);
+        Assert.Equal("SAGA (worker)", history[1].ActorName);
+    }
+
+    [Fact]
+    public async Task Historial_de_un_pedido_inexistente_devuelve_null()
+    {
+        Assert.Null(await Svc(new InMemoryAdminOrders(NewOrder()), new ScriptedStock()).HistoryAsync(Guid.NewGuid(), default));
     }
 
     // ---- listado ----

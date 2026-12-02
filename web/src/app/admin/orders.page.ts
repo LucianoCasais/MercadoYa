@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { AdminOrderSummary, AdminOrdersApi, AdminTargetStatus } from '../core/admin-orders.api';
+import { AdminOrderSummary, AdminOrdersApi, AdminTargetStatus, OrderStatusChange } from '../core/admin-orders.api';
 import { Order, OrderStatus } from '../core/orders.api';
 import { Paged } from '../core/products.api';
 import { readProblem } from '../core/problem';
@@ -47,6 +47,9 @@ export class AdminOrdersPage implements OnInit {
   protected readonly openId = signal<string | null>(null);
   protected readonly detail = signal<Order | null>(null);
   protected readonly detailError = signal('');
+  /** Historial de estados del pedido abierto. Se pide aparte: si falla no oculta el detalle. */
+  protected readonly history = signal<OrderStatusChange[] | null>(null);
+  protected readonly historyError = signal('');
 
   ngOnInit(): void {
     // Filtro y pagina en la URL: al recargar o volver se recupera el mismo listado.
@@ -109,6 +112,7 @@ export class AdminOrdersPage implements OnInit {
     this.openId.set(o.id);
     this.detail.set(null);
     this.detailError.set('');
+    this.loadHistory(o.id);
     this.api.get(o.id).subscribe({
       next: (d) => {
         if (this.openId() === o.id) this.detail.set(d);
@@ -119,10 +123,25 @@ export class AdminOrdersPage implements OnInit {
     });
   }
 
+  private loadHistory(id: string): void {
+    this.history.set(null);
+    this.historyError.set('');
+    this.api.history(id).subscribe({
+      next: (h) => {
+        if (this.openId() === id) this.history.set(h);
+      },
+      error: (e: HttpErrorResponse) => {
+        if (this.openId() === id) this.historyError.set(readProblem(e).message);
+      },
+    });
+  }
+
   private closeDetail(): void {
     this.openId.set(null);
     this.detail.set(null);
     this.detailError.set('');
+    this.history.set(null);
+    this.historyError.set('');
   }
 
   // ---- Cambio de estado ----
@@ -147,7 +166,10 @@ export class AdminOrdersPage implements OnInit {
         this.result.update((r) =>
           r ? { ...r, items: r.items.map((x) => (x.id === o.id ? { ...x, status: updated.status, reason: updated.reason } : x)) } : r,
         );
-        if (this.openId() === o.id) this.detail.set(updated);
+        if (this.openId() === o.id) {
+          this.detail.set(updated);
+          this.loadHistory(o.id);   // el cambio recien hecho es una entrada mas
+        }
       },
       error: (e: HttpErrorResponse) => {
         this.busyId.set(null);
@@ -156,6 +178,11 @@ export class AdminOrdersPage implements OnInit {
         if (e.status === 409 || e.status === 404) this.load();
       },
     });
+  }
+
+  /** "Cliente" / "Admin: Luciano" / "Sistema: SAGA (worker)". */
+  protected actorText(c: OrderStatusChange): string {
+    return c.actorType === 'Cliente' && c.actorName === 'Cliente' ? 'Cliente' : `${c.actorType}: ${c.actorName}`;
   }
 
   protected reasonText(reason: string | null): string {

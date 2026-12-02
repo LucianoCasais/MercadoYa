@@ -118,6 +118,26 @@ public class CheckoutAsyncTests
     }
 
     [Fact]
+    public async Task Async_el_pedido_Pendiente_deja_solo_el_alta_en_el_historial_y_con_el_broker_caido_se_suma_el_rechazo()
+    {
+        var ok = new InMemoryOrders();
+        await Build(ok, new CountingStock(), new CountingPayments(), new RecordingPublisher(), CheckoutMode.Async)
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None, buyerName: "Ana Gomez");
+        var created = Assert.Single(Assert.Single(ok.Saved).History);   // la confirmacion la escribe la SAGA del worker, no la API
+        Assert.Null(created.FromStatus);
+        Assert.Equal(OrderStatus.Pendiente, created.ToStatus);
+        Assert.Equal("Ana Gomez", created.ActorName);
+
+        var down = new InMemoryOrders();
+        await Build(down, new CountingStock(), new CountingPayments(), new RecordingPublisher(fail: true), CheckoutMode.Async)
+            .PlaceAsync("user-1", "key-2", Items((1, 1)), CancellationToken.None);
+        var history = Assert.Single(down.Saved).History;
+        Assert.Equal(2, history.Count);
+        Assert.Equal(RejectionReason.BrokerNoDisponible, history[1].Reason);
+        Assert.Equal("Checkout (API)", history[1].ActorName);
+    }
+
+    [Fact]
     public async Task Async_reintento_con_la_misma_clave_no_publica_otra_vez()
     {
         var pub = new RecordingPublisher();

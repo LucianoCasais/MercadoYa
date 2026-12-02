@@ -176,7 +176,7 @@ Los errores se marcan en cada campo ("Revisá los datos marcados"). Al terminar,
 La lista muestra el pedido (los primeros 8 caracteres de su identificador), el comprador, la fecha, el total y el estado, con paginación.
 
 - **Filtrar:** el selector **Estado** permite ver Todos o solo Pendiente, Confirmado, Rechazado, Entregado o Cancelado. **Actualizar** vuelve a consultar.
-- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.).
+- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.). Debajo de los productos está el **Historial de estados**: una fila por cada cambio del pedido, con la fecha y hora, el cambio ("Pendiente → Confirmado"; el primero es "Alta del pedido"), el motivo si fue un rechazo y **quién** lo hizo: el cliente, un administrador (con su nombre) o el sistema (`SAGA (worker)` o `Checkout (API)`). Si cancelás o marcás un pedido como entregado, tu cambio aparece en el historial con tu nombre.
 - **Cambiar el estado:** solo los pedidos **Confirmados** tienen botones de acción:
   - **Marcar entregado:** el pedido pasa a Entregado.
   - **Cancelar:** el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**. Pide confirmación y no se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.

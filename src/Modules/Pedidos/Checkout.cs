@@ -106,6 +106,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
             order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = p.Id, ProductName = p.Name, UnitPriceCents = p.PriceCents, Quantity = l.Quantity });
         }
         order.TotalCents = order.Items.Sum(i => i.UnitPriceCents * i.Quantity);   // precios congelados al comprar
+        order.RecordCreation(OrderActor.Cliente(order.BuyerName));   // primera fila del historial de estados
 
         if (!await orders.TryAddAsync(order, ct))
         {
@@ -124,7 +125,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             if (reserve == StockReserveOutcome.Unavailable) await ReleaseSafelyAsync(order.Id, ct);   // por si la reserva se aplico
             order.TryTransition(OrderStatus.Rechazado,
-                reserve == StockReserveOutcome.InsufficientStock ? RejectionReason.SinStock : RejectionReason.StockNoDisponible);
+                reserve == StockReserveOutcome.InsufficientStock ? RejectionReason.SinStock : RejectionReason.StockNoDisponible, OrderActor.Checkout);
             await orders.SaveAsync(ct);
             return new PlaceOrderResult(ToResponse(order), null, false);
         }
@@ -134,18 +135,19 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         switch (payment.Outcome)
         {
             case PaymentOutcome.Approved:
-                order.TryTransition(OrderStatus.Confirmado);
+                order.TryTransition(OrderStatus.Confirmado, actor: OrderActor.Checkout);
                 break;
             case PaymentOutcome.Rejected:
                 await ReleaseSafelyAsync(order.Id, ct);
-                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoFallido);
+                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoFallido, OrderActor.Checkout);
                 break;
             default:
                 await ReleaseSafelyAsync(order.Id, ct);
-                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoNoDisponible);
+                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoNoDisponible, OrderActor.Checkout);
                 break;
         }
         await orders.SaveAsync(ct);
+        if (order.Status == OrderStatus.Confirmado) await ConfirmSafelyAsync(order.Id, ct);   // despues de guardar el pedido, como la SAGA
         return new PlaceOrderResult(ToResponse(order), null, false);
     }
 
@@ -162,7 +164,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             // Sin mensaje no hay quien procese el pedido: se rechaza ya (nada que compensar, todavia no se reservo stock).
             logger.LogError(ex, "No se pudo publicar el pedido {OrderId}; se rechaza por BrokerNoDisponible", order.Id);
-            order.TryTransition(OrderStatus.Rechazado, RejectionReason.BrokerNoDisponible);
+            order.TryTransition(OrderStatus.Rechazado, RejectionReason.BrokerNoDisponible, OrderActor.Checkout);
             await orders.SaveAsync(ct);
             return new PlaceOrderResult(ToResponse(order), "No pudimos enviar el pedido a procesar.", false, BrokerDown: true);
         }
@@ -214,6 +216,22 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             logger.LogError(ex, "Fallo el cobro del pedido {OrderId}", order.Id);
             return new PaymentResult(PaymentOutcome.Unavailable, "Servicio de pagos no disponible");
+        }
+    }
+
+    /// Marca la reserva como Confirmada. Si falla no se deshace nada: el pedido ya esta Confirmado y el stock descontado; en modo Sync
+    /// no hay reintento, y la reserva Reservada igual se devuelve si el admin cancela el pedido.
+    private async Task ConfirmSafelyAsync(Guid orderId, CancellationToken ct)
+    {
+        try
+        {
+            var outcome = await stock.ConfirmAsync(orderId, ct);
+            if (outcome != StockConfirmOutcome.Confirmed)
+                logger.LogError("El pedido {OrderId} esta Confirmado pero su reserva de stock no se pudo confirmar: {Outcome}", orderId, outcome);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo confirmar la reserva de stock del pedido {OrderId}", orderId);
         }
     }
 

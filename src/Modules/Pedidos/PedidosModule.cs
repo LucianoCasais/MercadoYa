@@ -21,6 +21,16 @@ public sealed class PedidosDbContext(DbContextOptions<PedidosDbContext> options)
             e.Property(x => x.BuyerName).HasMaxLength(BuyerInfo.MaxLength);
             e.HasIndex(x => new { x.UserId, x.IdempotencyKey }).IsUnique();
             e.HasMany(x => x.Items).WithOne().HasForeignKey(i => i.OrderId);
+            e.HasMany(x => x.History).WithOne().HasForeignKey(h => h.OrderId);
+        });
+        m.Entity<OrderStatusChange>(e =>
+        {
+            e.ToTable("OrderStatusHistory");
+            e.Property(x => x.FromStatus).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.ToStatus).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.Reason).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.ActorType).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.ActorName).HasMaxLength(OrderActor.MaxNameLength);
         });
         m.Entity<OrderItem>(e => { e.ToTable("OrderItem"); e.HasKey(x => new { x.OrderId, x.ProductId }); });
     }
@@ -57,14 +67,23 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
         db.Orders.AsNoTracking().Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == orderId, ct);
 
     /// Una sola sentencia atomica: solo cambia el estado si el pedido sigue Pendiente. Con dos workers (o un mensaje duplicado)
-    /// exactamente uno ve "1 fila afectada"; el otro ve 0 y no hace nada mas.
+    /// exactamente uno ve "1 fila afectada"; el otro ve 0 y no hace nada mas. El mismo comando anota el cambio en el historial
+    /// (INSERT sobre las filas que devolvio el UPDATE): quien no gana la carrera no deja ninguna fila, y el estado y su historial
+    /// no pueden quedar desparejos. Las filas afectadas que se cuentan son las del INSERT: 1 = este proceso lo finalizo.
     public async Task<bool> TryFinalizeAsync(Guid orderId, OrderStatus to, RejectionReason? reason, CancellationToken ct)
     {
         var status = to.ToString();
         var why = reason?.ToString();
+        var actorType = OrderActor.Saga.Type.ToString();
+        var actorName = OrderActor.Saga.Name;
         var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE pedidos."Order" SET "Status" = {status}, "Reason" = {why}, "UpdatedAt" = now()
-            WHERE "Id" = {orderId} AND "Status" = 'Pendiente'
+            WITH changed AS (
+                UPDATE pedidos."Order" SET "Status" = {status}, "Reason" = {why}, "UpdatedAt" = now()
+                WHERE "Id" = {orderId} AND "Status" = 'Pendiente'
+                RETURNING "Id")
+            INSERT INTO pedidos."OrderStatusHistory" ("OrderId", "FromStatus", "ToStatus", "Reason", "ActorType", "ActorName")
+            SELECT "Id", 'Pendiente', CAST({status} AS varchar), CAST({why} AS varchar), CAST({actorType} AS varchar), CAST({actorName} AS varchar)
+            FROM changed
             """, ct);
         return rows == 1;
     }
@@ -109,6 +128,13 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
 
     public Task<Order?> FindAsync(Guid orderId, CancellationToken ct) =>
         db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+    public async Task<IReadOnlyList<OrderStatusChange>?> HistoryAsync(Guid orderId, CancellationToken ct)
+    {
+        if (!await db.Orders.AsNoTracking().AnyAsync(o => o.Id == orderId, ct)) return null;
+        return await db.Set<OrderStatusChange>().AsNoTracking().Where(h => h.OrderId == orderId)
+            .OrderBy(h => h.Id).ToListAsync(ct);   // el Id crece con cada fila: es el orden real de escritura, sin depender de relojes
+    }
 }
 
 public static class PedidosModule
