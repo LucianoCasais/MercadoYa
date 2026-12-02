@@ -40,6 +40,9 @@ public sealed class ApiHost(string connectionString) : WebApplicationFactory<Cat
                 o.TokenValidationParameters.IssuerSigningKey = _key;
             });
             s.AddSingleton<Serilog.Core.ILogEventSink>(Logs);
+            // Sin Payments levantado: el cobro y la devolucion se simulan en memoria (la API real usa gRPC, ver AddGrpcPaymentGateway).
+            s.AddScoped<MercadoYa.Modules.Pedidos.IPaymentGateway, MercadoYa.Modules.Pedidos.FakePaymentGateway>();
+            s.AddScoped<MercadoYa.Modules.Pedidos.IPaymentRefunds, MercadoYa.Modules.Pedidos.FakePaymentRefunds>();
         });
     }
 

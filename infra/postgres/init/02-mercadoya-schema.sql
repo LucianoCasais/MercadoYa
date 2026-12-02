@@ -54,16 +54,19 @@ CREATE TABLE pedidos."Order" (
   "UserId"         varchar(64) NOT NULL,                 -- claim `sub` de Keycloak
   "BuyerName"      varchar(150) NOT NULL DEFAULT '',      -- nombre de quien compra, copiado del token al comprar
   "Status"         varchar(12) NOT NULL CHECK ("Status" IN ('Pendiente','Confirmado','Rechazado','Entregado','Cancelado')),
-  "Reason"         varchar(20) CHECK ("Reason" IN ('SinStock','StockNoDisponible','PagoFallido','PagoNoDisponible','BrokerNoDisponible')),
+  "Reason"         varchar(20) CHECK ("Reason" IN ('SinStock','StockNoDisponible','PagoFallido','PagoNoDisponible','BrokerNoDisponible','Vencido')),
   "TotalCents"     bigint NOT NULL CHECK ("TotalCents" >= 0),
   "IdempotencyKey" varchar(100) NOT NULL,
   "CreatedAt"      timestamptz NOT NULL DEFAULT now(),
   "UpdatedAt"      timestamptz NOT NULL DEFAULT now(),
+  "PublishedAt"    timestamptz NOT NULL DEFAULT now(),   -- ultima vez que se publico OrderRequested (alta o republicacion del barredor)
   UNIQUE ("UserId", "IdempotencyKey"),                   -- evita pedidos duplicados por doble clic
   CHECK (("Status" = 'Rechazado') = ("Reason" IS NOT NULL))
 );
 CREATE INDEX ix_order_user   ON pedidos."Order" ("UserId", "CreatedAt" DESC);
 CREATE INDEX ix_order_status ON pedidos."Order" ("Status", "CreatedAt" DESC);
+-- El barredor del worker busca solo pedidos Pendiente sin publicar hace un rato: indice parcial, chico aunque haya muchos pedidos.
+CREATE INDEX ix_order_pending ON pedidos."Order" ("PublishedAt") WHERE "Status" = 'Pendiente';
 
 CREATE TABLE pedidos."OrderItem" (
   "OrderId"        uuid NOT NULL REFERENCES pedidos."Order"("Id") ON DELETE CASCADE,

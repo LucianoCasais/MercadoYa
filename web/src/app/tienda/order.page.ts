@@ -13,6 +13,7 @@ const REASONS: Record<string, string> = {
   PagoFallido: 'El pago fue rechazado.',
   PagoNoDisponible: 'El servicio de pagos no está disponible en este momento.',
   BrokerNoDisponible: 'No pudimos procesar el pedido en este momento. Probá de nuevo.',
+  Vencido: 'El pedido tardó demasiado en procesarse y venció. Si se había cobrado, el cobro se devolvió. Probá de nuevo.',
 };
 
 /** Cuantas veces se consulta un pedido Pendiente (1 por segundo: ~30 s) antes de dejar que el usuario actualice a mano. */

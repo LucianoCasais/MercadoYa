@@ -18,3 +18,11 @@ public sealed class FakePaymentGateway : IPaymentGateway
             ? new PaymentResult(PaymentOutcome.Rejected, "Pago simulado rechazado")
             : new PaymentResult(PaymentOutcome.Approved));
 }
+
+/// FAKE de la devolucion: devuelve todo lo que el fake de cobro aprobo (el resto no se cobro). Los hosts reales lo reemplazan
+/// con AddGrpcPaymentGateway; los tests de la API lo usan para no depender de Payments.
+public sealed class FakePaymentRefunds : IPaymentRefunds
+{
+    public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct) =>
+        Task.FromResult(amountCents % 1000 == 999 ? RefundOutcome.NothingCharged : RefundOutcome.Refunded);
+}

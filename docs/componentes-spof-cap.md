@@ -82,4 +82,4 @@ Para la demo local los SPOF se aceptan: es una sola máquina y el acta no pide a
 | RabbitMQ | Cluster de 3 nodos: las colas ya son quorum, así que se replican sin cambiar código |
 | api, payments y web | Réplicas detrás de un balanceador. Son sin estado: la caché por réplica ya tiene TTL corto pensando en esto |
 | Reinicio | `restart: unless-stopped` en el compose o un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
-| Pedido aceptado sin publicar (si la api se cae entre guardar y publicar) | Patrón *outbox*: guardar el pedido y el mensaje en la misma transacción |
+| Pedido aceptado sin publicar (si la api se cae entre guardar y publicar) | Ya cubierto: el barredor del worker lo republica a los 2 min y el pedido vence a los 15 (ver [secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente)). Un patrón *outbox* daría la garantía al instante |

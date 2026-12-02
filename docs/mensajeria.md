@@ -56,6 +56,7 @@ El checkout publica **un solo tipo de mensaje**, `OrderRequested`, y un worker l
 - Mensaje persistente y publicación `mandatory`: si el exchange no tiene una cola enlazada, el broker lo devuelve y se produce un error en lugar de perder el mensaje en silencio.
 - Espera de la confirmación: **5 s** como máximo.
 - Una conexión y un canal para toda la vida de la `api`; si fallan, se recrean en el siguiente envío.
+- **Si la `api` cae entre guardar el pedido y publicarlo**, el pedido queda Pendiente sin mensaje. El barredor del worker (`PendingOrderSweeper`) lo detecta (`PublishedAt` de hace más de 2 min) y vuelve a publicar `OrderRequested`; ver [secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente).
 - **Si no se puede publicar** (broker caído, nack, timeout): el checkout marca el pedido **Rechazado (`BrokerNoDisponible`)** y responde **503**. No queda un pedido huérfano y el cliente recibe un error claro para reintentar. Se comprueba en `OrderSagaRabbitTests` (RabbitMQ caído) y `CheckoutAsyncTests`.
 
 ## 5. Consumo (el `worker`)

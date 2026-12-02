@@ -20,13 +20,15 @@ public interface IAdminOrderRepository
     Task SaveAsync(CancellationToken ct);
 }
 
-public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidTransition, StockReleaseFailed }
+public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidTransition, StockReleaseFailed, RefundFailed }
 public sealed record ChangeStatusResult(ChangeStatusOutcome Outcome, OrderResponse? Order = null, string? Detail = null);
 
 /// Gestion de pedidos por el administrador: listar y pasar un pedido Confirmado a Entregado o Cancelado.
-/// Cancelar libera el stock (operacion idempotente) ANTES de cambiar el estado: si la liberacion falla el pedido sigue
-/// Confirmado y el admin puede reintentar sin riesgo de liberar dos veces.
-public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient stock, ILogger<AdminOrderService> logger)
+/// Cancelar devuelve el cobro (Payments.RefundOrder) y libera el stock, las dos operaciones idempotentes, ANTES de cambiar el
+/// estado: si alguna falla el pedido sigue Confirmado y el admin puede reintentar sin riesgo de devolver o liberar dos veces.
+/// Se devuelve primero la plata y despues el stock: si lo segundo falla, lo peor que queda es stock retenido de mas (se arregla
+/// reintentando); al reves, el stock quedaria a la venta mientras el pedido sigue Confirmado.
+public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient stock, IPaymentRefunds refunds, ILogger<AdminOrderService> logger)
 {
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
@@ -75,6 +77,8 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
 
         if (to == OrderStatus.Cancelado)
         {
+            if (await RefundAsync(order, ct) is { } refundFailure) return refundFailure;
+
             try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -86,5 +90,30 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
         order.TryTransition(to);
         await orders.SaveAsync(ct);
         return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order));
+    }
+
+    /// Devuelve el cobro del pedido. null = listo para seguir cancelando; si no, el resultado con el que se corta la cancelacion.
+    private async Task<ChangeStatusResult?> RefundAsync(Order order, CancellationToken ct)
+    {
+        RefundOutcome outcome;
+        try { outcome = await refunds.RefundAsync(order.Id, order.TotalCents, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo devolver el cobro al cancelar el pedido {OrderId}", order.Id);
+            outcome = RefundOutcome.Unavailable;
+        }
+
+        switch (outcome)
+        {
+            case RefundOutcome.Refunded:
+                return null;
+            case RefundOutcome.NothingCharged:
+                // Un pedido Confirmado siempre tiene el cobro aprobado: esto no deberia pasar. Se registra y se sigue, porque
+                // no hay plata que devolver y trabar la cancelacion no ayuda a nadie.
+                logger.LogWarning("El pedido Confirmado {OrderId} no tenia un cobro aprobado que devolver", order.Id);
+                return null;
+            default:
+                return new(ChangeStatusOutcome.RefundFailed, Detail: "No se pudo devolver el cobro, el pedido no se cancelo. Reintenta.");
+        }
     }
 }

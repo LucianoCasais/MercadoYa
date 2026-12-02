@@ -619,7 +619,7 @@
     },
     "/api/v1/admin/orders/{id}/status": {
       "patch": {
-        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado` (cancelar libera el stock reservado). Cualquier otro cambio responde 409.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado` (cancelar devuelve el cobro y libera el stock reservado; si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar). Cualquier otro cambio responde 409.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",

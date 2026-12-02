@@ -25,15 +25,23 @@ public interface ISagaOrderStore
 /// SAGA del checkout (orquestada por el worker). Se ejecuta una vez por mensaje OrderRequested:
 ///   1. Lee el pedido de la BD (los items y el total NO se toman del mensaje: la BD es la fuente de verdad).
 ///      - ya Confirmado/Entregado/Cancelado -> mensaje duplicado, ack.
-///      - ya Rechazado -> reentrega: se repite la compensacion (liberar stock, idempotente) por si la anterior fallo, y ack.
+///      - ya Rechazado -> reentrega: se repite la compensacion (liberar stock y, si venció, devolver el cobro; los dos idempotentes)
+///        por si la anterior fallo, y ack.
+///      - Pendiente hace mas de PendingOrderPolicy.ExpireAfter (15 min) -> vence: Rechazado (Vencido) y compensa.
 ///   2. Reserva stock (idempotente por pedido): sin stock -> Rechazado(SinStock); error -> Rechazado(StockNoDisponible).
 ///   3. Cobra (Payments, idempotente por pedido): Aprobado -> Confirmado; Rechazado -> libera stock + Rechazado(PagoFallido);
 ///      caido o lento -> libera stock + Rechazado(PagoNoDisponible).
 /// Al rechazar se finaliza el pedido PRIMERO y despues se libera el stock: si el worker muere o la liberacion falla, el mensaje se
 /// reentrega, ve el pedido Rechazado y repite la liberacion. Nunca se reserva de nuevo un pedido ya rechazado.
 /// Los cambios de estado son condicionales (solo desde Pendiente): de dos workers que procesen el mismo pedido, gana uno.
-public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stock, IPaymentGateway payments, ILogger<OrderSagaProcessor> logger)
+/// Quien PIERDE esa carrera contra un rechazo (por ejemplo el vencimiento) libera el stock que haya reservado: si no, la reserva
+/// quedaria colgada de un pedido ya rechazado. Si la perdio contra una confirmacion no libera nada.
+public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stock, IPaymentGateway payments, IPaymentRefunds refunds,
+    ILogger<OrderSagaProcessor> logger, PendingOrderPolicy? policy = null, TimeProvider? clock = null)
 {
+    private readonly PendingOrderPolicy _policy = policy ?? PendingOrderPolicy.Default;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<MessageDisposition> HandleAsync(ReadOnlyMemory<byte> body, CancellationToken ct)
     {
         OrderRequested? message;
@@ -71,11 +79,13 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
             case OrderStatus.Pendiente:
                 break;
             case OrderStatus.Rechazado:
-                return await CompensateAsync(order, ct);   // reentrega: asegura que el stock quedo liberado
+                return await CompensateAsync(order.Id, order.TotalCents, order.Reason, ct);   // reentrega: asegura que el stock quedo liberado
             default:
                 logger.LogInformation("El pedido {OrderId} ya esta {Status}; mensaje duplicado, se ignora", orderId, order.Status);
                 return MessageDisposition.Ack;
         }
+
+        if (_clock.GetUtcNow() - order.CreatedAt > _policy.ExpireAfter) return await ExpireAsync(order, ct);
 
         // Paso 2: reservar stock.
         var lines = order.Items.OrderBy(i => i.ProductId).Select(i => new OrderLineRequest(i.ProductId, i.Quantity)).ToList();
@@ -93,7 +103,10 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
                 if (await orders.TryFinalizeAsync(orderId, OrderStatus.Confirmado, null, ct))
                     logger.LogInformation("Pedido {OrderId} confirmado", orderId);
                 else
+                {
                     logger.LogInformation("El pedido {OrderId} ya lo habia finalizado otro proceso", orderId);
+                    return await ReleaseIfRejectedAsync(orderId, ct);   // si lo vencieron mientras se cobraba, la reserva de este worker sobra
+                }
                 return MessageDisposition.Ack;
             case PaymentOutcome.Rejected:
                 return await RejectAsync(orderId, RejectionReason.PagoFallido, releaseStock: true, ct);
@@ -102,24 +115,61 @@ public sealed class OrderSagaProcessor(ISagaOrderStore orders, IStockClient stoc
         }
     }
 
-    /// Finaliza el pedido como Rechazado y despues compensa. Solo compensa quien consiguio finalizarlo: si otro proceso ya lo
-    /// habia finalizado (quiza como Confirmado) liberar stock seria un error.
+    /// Finaliza el pedido como Rechazado y despues compensa. Quien consigue finalizarlo compensa sin mirar nada mas. Quien pierde
+    /// la carrera solo libera si el ganador tambien lo rechazo (ReleaseIfRejectedAsync): si lo confirmo, liberar seria un error.
     private async Task<MessageDisposition> RejectAsync(Guid orderId, RejectionReason reason, bool releaseStock, CancellationToken ct)
     {
         if (!await orders.TryFinalizeAsync(orderId, OrderStatus.Rechazado, reason, ct))
         {
             logger.LogInformation("El pedido {OrderId} ya lo habia finalizado otro proceso", orderId);
-            return MessageDisposition.Ack;
+            return releaseStock ? await ReleaseIfRejectedAsync(orderId, ct) : MessageDisposition.Ack;
         }
         logger.LogInformation("Pedido {OrderId} rechazado: {Reason}", orderId, reason);
         return releaseStock ? await ReleaseAsync(orderId, ct) : MessageDisposition.Ack;
     }
 
-    /// Reentrega de un pedido ya Rechazado: solo hay que liberar si el rechazo ocurrio despues de reservar.
-    private Task<MessageDisposition> CompensateAsync(Order order, CancellationToken ct)
+    /// El pedido estuvo Pendiente mas de ExpireAfter: se lo rechaza como Vencido y despues se compensa. Si otro proceso lo finalizo
+    /// antes (lo confirmo o lo rechazo), no se hace nada mas.
+    private async Task<MessageDisposition> ExpireAsync(Order order, CancellationToken ct)
     {
-        var reserved = order.Reason is RejectionReason.StockNoDisponible or RejectionReason.PagoFallido or RejectionReason.PagoNoDisponible;
-        return reserved ? ReleaseAsync(order.Id, ct) : Task.FromResult(MessageDisposition.Ack);
+        if (!await orders.TryFinalizeAsync(order.Id, OrderStatus.Rechazado, RejectionReason.Vencido, ct))
+        {
+            logger.LogInformation("El pedido {OrderId} ya lo habia finalizado otro proceso", order.Id);
+            return MessageDisposition.Ack;
+        }
+        logger.LogWarning("Pedido {OrderId} vencido: estuvo Pendiente mas de {Minutes} min sin procesarse", order.Id, _policy.ExpireAfter.TotalMinutes);
+        return await CompensateAsync(order.Id, order.TotalCents, RejectionReason.Vencido, ct);
+    }
+
+    /// Reentrega de un pedido ya Rechazado (o recien vencido): solo hay que compensar si el rechazo ocurrio despues de reservar.
+    /// Un pedido Vencido ademas devuelve el cobro: puede haber un worker atrasado cobrandolo. Primero la plata y despues el stock,
+    /// como en la cancelacion del admin. Si Pagos no responde se pide reintentar (el mensaje vuelve a la cola).
+    private async Task<MessageDisposition> CompensateAsync(Guid orderId, long totalCents, RejectionReason? reason, CancellationToken ct)
+    {
+        var reserved = reason is RejectionReason.StockNoDisponible or RejectionReason.PagoFallido or RejectionReason.PagoNoDisponible
+            or RejectionReason.Vencido;
+        if (!reserved) return MessageDisposition.Ack;
+
+        if (reason == RejectionReason.Vencido)
+        {
+            var outcome = RefundOutcome.Unavailable;
+            try { outcome = await refunds.RefundAsync(orderId, totalCents, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { logger.LogError(ex, "Fallo la devolucion del pedido vencido {OrderId}", orderId); }
+            if (outcome == RefundOutcome.Unavailable)
+            {
+                logger.LogError("No se pudo devolver el cobro del pedido vencido {OrderId}; se reintenta", orderId);
+                return MessageDisposition.Requeue;
+            }
+        }
+        return await ReleaseAsync(orderId, ct);
+    }
+
+    /// Este worker perdio la carrera por finalizar el pedido: si el ganador lo dejo Rechazado (por ejemplo Vencido) la reserva que
+    /// este worker hizo no la libera nadie mas, asi que la libera aca (idempotente). Si el pedido quedo Confirmado, no se toca.
+    private async Task<MessageDisposition> ReleaseIfRejectedAsync(Guid orderId, CancellationToken ct)
+    {
+        var current = await orders.FindForSagaAsync(orderId, ct);
+        return current?.Status == OrderStatus.Rechazado ? await ReleaseAsync(orderId, ct) : MessageDisposition.Ack;
     }
 
     private async Task<MessageDisposition> ReleaseAsync(Guid orderId, CancellationToken ct)
