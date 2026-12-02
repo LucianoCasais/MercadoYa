@@ -19,4 +19,10 @@ builder.Services.AddGrpcPaymentGateway(builder.Configuration);
 builder.Services.AddSingleton(RabbitMqOptions.From(builder.Configuration));
 builder.Services.AddHostedService<OrderSagaWorker>();
 
+// Pedidos Pendiente: el barredor vuelve a publicar los que nadie proceso (la API pudo caer entre guardar y publicar) y la SAGA
+// vence a los 15 min los que siguen sin resolverse. Plazos en Orders:* (ver PendingOrderPolicy).
+builder.Services.AddSingleton(PendingOrderPolicy.From(builder.Configuration));
+builder.Services.AddSingleton<IOrderPublisher, RabbitOrderPublisher>();
+builder.Services.AddHostedService<PendingOrderSweeper>();
+
 builder.Build().Run();

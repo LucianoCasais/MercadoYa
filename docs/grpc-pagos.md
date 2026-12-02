@@ -1,6 +1,6 @@
 # MercadoYa — Cobro y devolución por gRPC (payments)
 
-> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) está implementada en el servicio y en el cliente; falta que la llamen la cancelación del admin y el vencimiento de los pedidos Pendiente.
+> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) está implementada en el servicio y en el cliente, y la llama la cancelación del admin desde la `api`; falta que la llame el vencimiento de los pedidos Pendiente.
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) (dónde está el cobro dentro de la SAGA) · [`keycloak.md`](./keycloak.md) (token de servicio) · [`pruebas-de-fallo.md`](./pruebas-de-fallo.md) (Payments caído)
 
 ## 1. Diagrama
@@ -60,7 +60,7 @@ Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMI
 | Operación | Puerto | Cadena | Quién la usa |
 |---|---|---|---|
 | Cobro | `IPaymentGateway` | `ResilientPaymentGateway` (Polly) → `GrpcPaymentGateway` → canal gRPC | La SAGA del worker (`OrderSagaProcessor`) |
-| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin y el vencimiento de pedidos (pendiente de conectar) |
+| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`); el vencimiento de pedidos todavía no la usa |
 
 La devolución tiene su propio puerto porque no es parte de la compra: así los dobles de prueba del cobro no cambian. `GrpcPaymentGateway` implementa los dos.
 
@@ -78,7 +78,7 @@ La devolución tiene su propio puerto porque no es parte de la compra: así los 
 
    El canal está configurado con `ThrowOperationCanceledOnCancellation`. Así, un timeout de Polly llega como su propia excepción y no como `RpcException(Cancelled)`. Por eso se reintenta y cuenta para el breaker.
 4. **Resultado de la devolución:** `REEMBOLSADO` → `Refunded`; `SIN_COBRO` → `NothingCharged`. Si payments no responde tras los reintentos, o responde un error que no se arregla reintentando, devuelve `Unavailable`: quien llama no da por cancelado el pedido y pide reintentar. Repetir la devolución es seguro.
-5. **Registro:** `AddGrpcPaymentGateway` registra los dos puertos. Hoy lo llama solo el worker. Para devolver desde la API (cancelación del admin), hay que llamarlo también en el `Program.cs` de la API y darle `Payments:GrpcUrl`; las credenciales de `orders-worker` la API ya las recibe en Docker.
+5. **Registro:** `AddGrpcPaymentGateway` registra los dos puertos y lo llaman el worker y la API (en el `Program.cs` de cada una). La API usa `Payments:GrpcUrl` (en Docker, `Payments__GrpcUrl` del compose) y las mismas credenciales de `orders-worker` con las que ya se llama a sí misma para el stock. Con el cliente real en la API, el modo `Sync` del checkout también cobra por gRPC y deja de usar el cobro simulado en memoria.
 6. **Dirección:** `Payments:GrpcUrl`: `http://localhost:5003` con `dotnet run` y `http://payments:8081` en Docker.
 
 ## 5. Del lado de payments (servidor)

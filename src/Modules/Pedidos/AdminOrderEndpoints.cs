@@ -30,7 +30,7 @@ public static class AdminOrderEndpoints
             .Produces<OrderResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        // Confirmado -> Entregado | Cancelado (cancelar libera el stock).
+        // Confirmado -> Entregado | Cancelado (cancelar devuelve el cobro y libera el stock).
         g.MapPatch("/{id:guid}/status", async (Guid id, ChangeOrderStatusRequest body, AdminOrderService svc, CancellationToken ct) =>
         {
             var r = await svc.ChangeStatusAsync(id, body.Status, ct);
@@ -40,10 +40,11 @@ public static class AdminOrderEndpoints
                 ChangeStatusOutcome.NotFound => NotFound(id),
                 ChangeStatusOutcome.InvalidStatus => Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = [r.Detail!] }),
                 ChangeStatusOutcome.InvalidTransition => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Transicion no permitida", detail: r.Detail),
+                ChangeStatusOutcome.RefundFailed => Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Pagos no disponible", detail: r.Detail),
                 _ => Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Stock no disponible", detail: r.Detail),
             };
         }).WithSummary("Cambiar el estado de un pedido")
-          .WithDescription("Solo desde Confirmado: pasa a `Entregado` o `Cancelado` (cancelar libera el stock reservado). Cualquier otro cambio responde 409.")
+          .WithDescription("Solo desde Confirmado: pasa a `Entregado` o `Cancelado` (cancelar devuelve el cobro y libera el stock reservado; si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar). Cualquier otro cambio responde 409.")
           .Produces<OrderResponse>(StatusCodes.Status200OK)
           .ProducesValidationProblem()
           .ProducesProblem(StatusCodes.Status404NotFound)

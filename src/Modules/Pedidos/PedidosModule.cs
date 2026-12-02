@@ -27,7 +27,7 @@ public sealed class PedidosDbContext(DbContextOptions<PedidosDbContext> options)
 }
 
 /// Persistencia de pedidos con EF Core. La unicidad de (UserId, IdempotencyKey) la garantiza el indice unico de la BD.
-public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, IAdminOrderRepository, ISagaOrderStore
+public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, IAdminOrderRepository, ISagaOrderStore, IPendingOrderStore
 {
     public Task<Order?> FindByKeyAsync(string userId, string idempotencyKey, CancellationToken ct) =>
         db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.UserId == userId && o.IdempotencyKey == idempotencyKey, ct);
@@ -69,6 +69,33 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
         return rows == 1;
     }
 
+    // ---- IPendingOrderStore (barredor del worker) ----
+    /// Una sola sentencia: elige con FOR UPDATE SKIP LOCKED y marca PublishedAt = now(). Dos barredores a la vez no reciben el
+    /// mismo pedido (el segundo se salta las filas que el primero ya bloqueo). Se usa Npgsql directo: EF Core no compone un
+    /// UPDATE ... RETURNING dentro de una consulta.
+    public async Task<IReadOnlyList<Guid>> ClaimStaleAsync(TimeSpan olderThan, int limit, CancellationToken ct)
+    {
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync(ct);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE pedidos."Order" SET "PublishedAt" = now()
+            WHERE "Id" IN (
+                SELECT "Id" FROM pedidos."Order"
+                WHERE "Status" = 'Pendiente' AND "PublishedAt" < now() - @age
+                ORDER BY "PublishedAt"
+                LIMIT @limit
+                FOR UPDATE SKIP LOCKED)
+            RETURNING "Id"
+            """;
+        cmd.Parameters.Add(new NpgsqlParameter("age", NpgsqlTypes.NpgsqlDbType.Interval) { Value = olderThan });
+        cmd.Parameters.Add(new NpgsqlParameter("limit", NpgsqlTypes.NpgsqlDbType.Integer) { Value = limit });
+        var ids = new List<Guid>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
     // ---- IAdminOrderRepository (panel de admin: pedidos de cualquier usuario) ----
     public async Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct)
     {
@@ -94,9 +121,12 @@ public static class PedidosModule
          .AddScoped<IAdminOrderRepository, EfOrderRepository>()
          .AddScoped<AdminOrderService>()
          .AddScoped<ISagaOrderStore, EfOrderRepository>()
+         .AddScoped<IPendingOrderStore, EfOrderRepository>()
+         .AddSingleton(PendingOrderPolicy.Default)   // el worker lo reemplaza con PendingOrderPolicy.From(config)
          .AddScoped<OrderSagaProcessor>()
          .AddScoped<IStockClient, FakeStockClient>()
          .AddScoped<IPaymentGateway, FakePaymentGateway>()
+         .AddScoped<IPaymentRefunds, FakePaymentRefunds>()
          .AddScoped<CheckoutService>();
 
     /// GET /orders/{id} ya esta (adelantado del dia 5 para el seguimiento). Admin de pedidos: dia 6. POST /orders: modo Async (dia 8) en Checkout:Mode.

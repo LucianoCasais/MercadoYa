@@ -87,6 +87,59 @@ Después de cada prueba, dejar el sistema sano antes de la siguiente (`docker co
 2. En Management, en la pestaña *Consumers* de la cola `orders` aparecen dos consumidores (`mercadoya-worker-<id>`).
 3. Crear varios pedidos seguidos: los logs de ambos workers muestran pedidos distintos y ninguno se procesa dos veces.
 
+### 2.7 Payments caído al cancelar un pedido
+
+1. Comprar un producto desde la web y esperar a que el pedido quede `Confirmado`. Anotar el stock del producto.
+2. `docker compose stop payments`
+3. En el panel de administración, **Cancelar** ese pedido.
+4. **Esperado:** aviso de que no se pudo devolver el cobro (503 "Pagos no disponible"); el pedido sigue `Confirmado` y el stock no cambia.
+5. `docker compose start payments`, esperar unos 30 s (el breaker prueba de nuevo) y repetir **Cancelar**.
+6. **Esperado:** el pedido pasa a `Cancelado` y el stock vuelve a su valor original. En la base `payments`, el registro del pedido figura `Reembolsado`. Cancelar de nuevo no devuelve nada dos veces (el pedido ya está `Cancelado`: 409).
+
+### 2.8 Pedido sin mensaje (la API cae entre guardar y publicar)
+
+Se simula perdiendo el mensaje: el pedido queda guardado pero la cola ya no lo tiene, y el barredor del worker tiene que volver a publicarlo. Los plazos salen de las variables `ORDERS_*` del compose; para no esperar 2 minutos se acortan. Las variables se definen en la **misma ventana de PowerShell** desde la que se corren los comandos de `docker compose` (compose las lee del entorno al crear el contenedor).
+
+1. Sistema levantado y una sesión de cliente en la web (`http://localhost:3000`).
+2. Acortar los plazos y recrear el worker (las dos réplicas toman los valores nuevos):
+   ```powershell
+   $env:ORDERS_SWEEP_INTERVAL_SECONDS = "5"
+   $env:ORDERS_REPUBLISH_AFTER_SECONDS = "20"
+   docker compose up -d worker
+   ```
+3. Apagar el worker: `docker compose stop worker`
+4. En la web, comprar un producto: el pedido queda `Pendiente` ("Estamos procesando tu pedido"). En RabbitMQ Management (`http://localhost:15672`, `mercadoya` / `mercadoya_dev`), cola `orders`, hay 1 mensaje.
+5. En esa misma pantalla, *Purge Messages* de la cola `orders`: el pedido sigue guardado como `Pendiente`, pero ya no hay mensaje.
+6. Encender el worker: `docker compose start worker`
+7. Mirar el log: `docker compose logs -f worker` (salir con Ctrl+C).
+8. **Esperado:** en cuanto el worker arranca (el barredor revisa apenas inicia, y el pedido ya lleva más de 20 s sin publicarse) aparece `Pedido ... Pendiente desde ...: se volvio a publicar` y, un par de segundos después, `Pedido ... confirmado`. En la pantalla del pedido o en la lista del panel figura `Confirmado` (actualizar si hace falta).
+9. Volver a los plazos normales: `Remove-Item Env:ORDERS_SWEEP_INTERVAL_SECONDS, Env:ORDERS_REPUBLISH_AFTER_SECONDS` y `docker compose up -d worker`.
+
+### 2.9 Pedido que vence
+
+Igual que la prueba anterior pero con el plazo de vencimiento corto (60 s en lugar de 15 min).
+
+1. Acortar los plazos y recrear el worker:
+   ```powershell
+   $env:ORDERS_SWEEP_INTERVAL_SECONDS = "5"
+   $env:ORDERS_REPUBLISH_AFTER_SECONDS = "20"
+   $env:ORDERS_EXPIRE_AFTER_SECONDS = "60"
+   docker compose up -d worker
+   ```
+2. Anotar el stock del producto que se va a comprar (en la web o en el panel de administración).
+3. Apagar el worker: `docker compose stop worker`
+4. Comprar ese producto desde la web: el pedido queda `Pendiente` y el mensaje espera en la cola `orders`.
+5. Esperar más de 60 segundos y encender el worker: `docker compose start worker`
+6. **Esperado:**
+   - El pedido pasa a `Rechazado` con el motivo `Vencido` (en la tienda: "El pedido tardó demasiado en procesarse y venció…"; en el panel: "Venció sin procesarse"; el texto del panel dice 15 minutos aunque en la prueba el plazo sea de 60 s).
+   - El log del worker dice `Pedido ... vencido`.
+   - El stock del producto no cambió: el pedido nunca llegó a reservarlo.
+   - En la base de pagos el pedido figura `Anulado` (se pidió la devolución antes de que existiera un cobro):
+     ```powershell
+     'SELECT "OrderId", "Status" FROM "PaymentRecord" ORDER BY "CreatedAt" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d payments
+     ```
+7. Volver a los plazos normales: `Remove-Item Env:ORDERS_SWEEP_INTERVAL_SECONDS, Env:ORDERS_REPUBLISH_AFTER_SECONDS, Env:ORDERS_EXPIRE_AFTER_SECONDS` y `docker compose up -d worker`.
+
 ## 3. Registro de resultados
 
 Cada escenario se comprueba de dos maneras: el test automático (sección 1) y la prueba manual con el sistema completo (sección 2). La columna *Manual* se completa con fecha y resultado cada vez que se corre; la verificación desde cero del 25/11 (checklist E2E, [verificacion.md](verificacion.md)) cubrió los escenarios que figuran con esa fecha.
@@ -99,6 +152,9 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.4 Stock (API interna) caído | `ResilienceTests`, `OrderSagaProcessorTests` | OK | 28/11 | Con la API apagada: 3 reintentos del stock con espera creciente (timeouts de 5 s; el último falló por `Name or service not known`), pedido `Rechazado / StockNoDisponible` a los ~20 s, circuit breaker abierto y semiabierto en ciclos de 30 s, y la compensación reentregada cada ~10 s (`No se pudo liberar el stock ...; se reintenta`). Sin la API de vuelta, el mensaje terminó en `orders.dead` (2 mensajes: los dos pedidos `Rechazado / StockNoDisponible` de la prueba); el stock no cambió |
 | 2.5 Doble compra del último stock | `LastStockSagaTests` | OK | 25/11 | E2E #10: una Confirmada y una Rechazada (SinStock); stock 0 |
 | 2.6 Dos réplicas del worker | `OrderSagaRabbitTests.Dos_workers_reparten_...` | OK | 25/11 y 28/11 | 25/11: 2 consumidores en la cola `orders`. 28/11: con varios pedidos seguidos, resultado según lo esperado (los logs de ambas réplicas muestran pedidos distintos y ninguno se procesó dos veces) |
+| 2.7 Payments caído al cancelar | `AdminOrderServiceTests` (devolución, `Unavailable` y reintento) | OK | 02/12 | Resultado según lo esperado: con `payments` apagado el pedido sigue `Confirmado` y el stock no cambia; al volver `payments`, cancelar lo pasa a `Cancelado` |
+| 2.8 Pedido sin mensaje | `PendingOrderSweeperTests`, `OrderSagaStoreTests` (reclamo con `SKIP LOCKED`) | OK | 02/12 | Resultado según lo esperado: con la cola purgada, al encender el worker el barredor volvió a publicar el pedido (`se volvio a publicar`, ~2 s después de arrancar) y la SAGA lo confirmó 2 s más tarde. Lo republicó una sola réplica |
+| 2.9 Pedido que vence | `OrderSagaProcessorTests` (vencimiento, compensación y carrera con otro worker) | OK | 02/12 | Resultado según lo esperado: el pedido quedó `Rechazado` por `Vencido`, el registro de Pagos quedó `Anulado` y el stock no cambió |
 
 Estado de la cola de errores al cerrar cada corrida: `orders.dead` debe estar en 0 (sección 4).
 

@@ -14,6 +14,8 @@ public sealed class Order
     public string IdempotencyKey { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// Ultima vez que se publico OrderRequested para este pedido (el alta o una republicacion del barredor del worker).
+    public DateTimeOffset PublishedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<OrderItem> Items { get; set; } = [];
 
     /// Maquina de estados: Pendiente -> Confirmado | Rechazado; Confirmado -> Entregado | Cancelado.

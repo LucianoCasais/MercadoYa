@@ -1297,7 +1297,7 @@
                 "status"
               ]
             },
-            "description": "Confirmado → Entregado (o Cancelado, que libera el stock). Si el pedido no está Confirmado: 409.",
+            "description": "Confirmado → Entregado (o Cancelado, que devuelve el cobro y libera el stock). Si el pedido no está Confirmado: 409.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"Entregado\"\n}",

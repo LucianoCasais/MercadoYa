@@ -118,7 +118,7 @@ Para repetirla a mano conviene este orden, porque algunos puntos dependen de dat
 | 6 | El admin ve los pedidos | Con su estado |
 | 7 | Alta, edición y baja de un producto | La tienda refleja cada cambio |
 | 8 | Ajuste de stock +5 | Cambia el stock y queda el movimiento `Ajuste` |
-| 9 | Entregado y Cancelado | Cancelar libera el stock; un pedido Entregado ya no se puede cancelar (409) |
+| 9 | Entregado y Cancelado | Cancelar devuelve el cobro y libera el stock; un pedido Entregado ya no se puede cancelar (409) |
 | 10 | Dos compras del último stock | Una Confirmada y una Rechazada (SinStock); stock 0 |
 | 11 | Payments caído | Rechazado (PagoNoDisponible); el stock vuelve |
 | 12 | RabbitMQ caído | 503 y el pedido queda Rechazado (BrokerNoDisponible) |
