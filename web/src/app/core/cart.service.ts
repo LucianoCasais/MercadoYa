@@ -20,7 +20,8 @@ const limitOf = (l: CartLine) => Math.min(l.stock, MAX_PER_LINE);
  * Carrito con signals, guardado en localStorage **por usuario**:
  * - sin sesion: clave anonima;
  * - con sesion: clave propia del usuario (`sub`). Al cerrar sesion no se borra, y otro usuario nunca lo ve;
- * - al iniciar sesion, lo que se habia agregado como anonimo se suma al carrito del usuario.
+ * - al iniciar sesion como cliente, lo que se habia agregado como anonimo se suma a su carrito. Un administrador no compra: si entra
+ *   con un carrito anonimo, ese carrito se queda en la clave anonima (no se traslada a su cuenta, donde quedaria trabado).
  */
 @Injectable({ providedIn: 'root' })
 export class CartService {
@@ -100,10 +101,11 @@ export class CartService {
     return userId ? userKey(userId) : ANON_KEY;
   }
 
-  /** Carrito de ese usuario; si hay sesion, absorbe (y borra) el carrito anonimo pendiente. */
+  /** Carrito de ese usuario; si es cliente, absorbe (y borra) el carrito anonimo pendiente. */
   private loadFor(userId: string): CartLine[] {
     if (!userId) return this.read(ANON_KEY);
     const mine = this.read(userKey(userId));
+    if (!this.auth.isCliente()) return mine;
     const anon = this.read(ANON_KEY);
     if (!anon.length) return mine;
     const merged = [...mine];

@@ -37,7 +37,7 @@ export class AdminOrdersApi {
     return this.http.get<Order>(`${this.base}/${encodeURIComponent(id)}`);
   }
 
-  /** Confirmado -> Entregado | Cancelado. Cancelar libera el stock; 409 si el pedido ya no esta Confirmado. */
+  /** Confirmado -> Entregado | Cancelado. Cancelar devuelve el cobro y libera el stock; 503 si Pagos o el stock no responden (el pedido sigue Confirmado); 409 si el pedido ya no esta Confirmado. */
   changeStatus(id: string, status: AdminTargetStatus): Observable<Order> {
     return this.http.patch<Order>(`${this.base}/${encodeURIComponent(id)}/status`, { status });
   }

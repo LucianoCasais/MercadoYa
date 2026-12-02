@@ -169,6 +169,93 @@ public sealed class PaymentsGrpcTests(PaymentsDbFixture pg) : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await caido.CreateClient().GetAsync("/health/live")).StatusCode);
     }
 
+    // ---- devolucion por gRPC ----
+
+    private Task<RefundOrderReply> Refund(string? token, string orderId, long cents) =>
+        _host.Client().RefundOrderAsync(new RefundOrderRequest { OrderId = orderId, AmountCents = cents },
+            token is null ? new Metadata() : Bearer(token)).ResponseAsync;
+
+    private async Task<StatusCode> RefundFailsWith(string? token, string orderId, long cents) =>
+        (await Assert.ThrowsAsync<RpcException>(() => Refund(token, orderId, cents))).StatusCode;
+
+    [Fact]
+    public async Task Worker_devuelve_un_cobro_y_repetir_la_devolucion_responde_lo_mismo()
+    {
+        var token = _host.Token("orders-worker");
+        var order = Guid.NewGuid();
+        await Charge(token, order.ToString(), 480000);
+
+        var first = await Refund(token, order.ToString(), 480000);
+        var again = await Refund(token, order.ToString(), 480000);
+
+        Assert.Equal(RefundStatus.Reembolsado, first.Status);
+        Assert.Equal(first, again);
+        Assert.Equal(PaymentStatuses.Reembolsado, Assert.Single(await pg.RecordsOfAsync(order)).Status);
+    }
+
+    [Fact]
+    public async Task Devolucion_sin_cobro_responde_SinCobro_y_el_cobro_posterior_se_rechaza()
+    {
+        var token = _host.Token("orders-worker");
+        var order = Guid.NewGuid().ToString();
+
+        var refund = await Refund(token, order, 480000);
+        var late = await Charge(token, order, 480000);
+
+        Assert.Equal(RefundStatus.SinCobro, refund.Status);
+        Assert.Equal((PaymentStatus.Rechazado, PaymentRules.VoidedReason), (late.Status, late.Reason));
+    }
+
+    [Fact]
+    public async Task Devolucion_de_un_cobro_rechazado_responde_SinCobro()
+    {
+        var token = _host.Token("orders-worker");
+        var order = Guid.NewGuid().ToString();
+        await Charge(token, order, 999);
+
+        Assert.Equal(RefundStatus.SinCobro, (await Refund(token, order, 999)).Status);
+    }
+
+    [Fact]
+    public async Task Devolucion_por_otro_importe_responde_FailedPrecondition()
+    {
+        var token = _host.Token("orders-worker");
+        var order = Guid.NewGuid().ToString();
+        await Charge(token, order, 480000);
+
+        Assert.Equal(StatusCode.FailedPrecondition, await RefundFailsWith(token, order, 1000));
+    }
+
+    [Theory]
+    [InlineData("no-es-un-guid", 1000)]
+    [InlineData("00000000-0000-0000-0000-000000000000", 1000)]
+    [InlineData("3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90", 0)]
+    [InlineData("3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90", -1)]
+    public async Task Devolucion_con_datos_invalidos_responde_InvalidArgument(string orderId, long cents) =>
+        Assert.Equal(StatusCode.InvalidArgument, await RefundFailsWith(_host.Token("orders-worker"), orderId, cents));
+
+    [Fact]
+    public async Task Devolucion_sin_token_o_con_token_de_otro_client_no_se_permite()
+    {
+        var order = Guid.NewGuid();
+
+        Assert.Equal(StatusCode.Unauthenticated, await RefundFailsWith(null, order.ToString(), 1000));
+        Assert.Equal(StatusCode.PermissionDenied, await RefundFailsWith(_host.Token(azp: "web"), order.ToString(), 1000));
+        Assert.Empty(await pg.RecordsOfAsync(order));   // ni siquiera quedo anulado
+    }
+
+    [Fact]
+    public async Task Devolucion_con_la_base_de_pagos_caida_responde_Unavailable()
+    {
+        using var caido = new PaymentsHost("Host=127.0.0.1;Port=1;Database=payments;Username=x;Password=x;Timeout=2");
+
+        var status = (await Assert.ThrowsAsync<RpcException>(() => caido.Client()
+            .RefundOrderAsync(new RefundOrderRequest { OrderId = Guid.NewGuid().ToString(), AmountCents = 1000 },
+                Bearer(caido.Token("orders-worker"))).ResponseAsync)).StatusCode;
+
+        Assert.Equal(StatusCode.Unavailable, status);
+    }
+
     // ---- health checks (sin token) ----
 
     [Fact]

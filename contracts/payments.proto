@@ -3,18 +3,21 @@ syntax = "proto3";
 option csharp_namespace = "MercadoYa.Payments.Grpc";
 package payments.v1;
 
-// Cobro simulado e idempotente por order_id: repetir devuelve el mismo resultado.
+// Cobro simulado y su devolucion, idempotentes por order_id: repetir una llamada nunca cobra ni devuelve dos veces.
 // Solo lo puede llamar el client de servicio orders-worker (Bearer de Keycloak con azp = orders-worker).
-// Codigos de error:
+// Codigos de error (los dos rpc):
 //   INVALID_ARGUMENT     order_id no es un GUID o amount_cents <= 0 (no reintentar)
-//   FAILED_PRECONDITION  el pedido ya se cobro por otro importe (no reintentar)
+//   FAILED_PRECONDITION  el pedido ya tiene un cobro por otro importe (no reintentar)
 //   UNAVAILABLE          la base de pagos no responde (transitorio: reintentar)
 //   UNAUTHENTICATED      falta el token o no es valido
 //   PERMISSION_DENIED    el token no es del client orders-worker
 service Payments {
   rpc ChargeOrder (ChargeOrderRequest) returns (ChargeOrderReply);
+  rpc RefundOrder (RefundOrderRequest) returns (RefundOrderReply);
 }
 
+// Cobro del pedido. Si el pedido ya se cobro, devuelve el resultado guardado. Si el cobro ya se devolvio o el pedido se
+// anulo (ver RefundOrder), responde RECHAZADO con el motivo: nunca vuelve a cobrar.
 message ChargeOrderRequest {
   string order_id = 1;      // GUID del pedido
   int64 amount_cents = 2;
@@ -29,4 +32,24 @@ enum PaymentStatus {
 message ChargeOrderReply {
   PaymentStatus status = 1;
   string reason = 2;        // motivo cuando es RECHAZADO
+}
+
+// Devolucion del cobro de un pedido que se cancela o vence. Siempre por el total: amount_cents tiene que ser el importe cobrado.
+//   cobro APROBADO       -> se devuelve y queda Reembolsado: REEMBOLSADO
+//   ya devuelto          -> mismo resultado, sin devolver otra vez: REEMBOLSADO
+//   cobro RECHAZADO      -> no se cobro nada: SIN_COBRO
+//   pedido sin cobro     -> queda Anulado y un ChargeOrder posterior del mismo pedido se rechaza: SIN_COBRO
+message RefundOrderRequest {
+  string order_id = 1;      // GUID del pedido
+  int64 amount_cents = 2;   // total del pedido, el mismo que se cobro
+}
+
+enum RefundStatus {
+  REFUND_STATUS_UNSPECIFIED = 0;
+  REEMBOLSADO = 1;          // la plata se devolvio (en esta llamada o en una anterior)
+  SIN_COBRO = 2;            // no habia un cobro aprobado: no hay nada que devolver
+}
+
+message RefundOrderReply {
+  RefundStatus status = 1;
 }

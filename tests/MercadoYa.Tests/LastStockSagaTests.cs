@@ -38,6 +38,11 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
         public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct) => Task.FromResult(new PaymentResult(outcome));
     }
 
+    private sealed class FixedRefunds : IPaymentRefunds
+    {
+        public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct) => Task.FromResult(RefundOutcome.Refunded);
+    }
+
     private PedidosDbContext NewPedidosDb() => new(new DbContextOptionsBuilder<PedidosDbContext>().UseNpgsql(pg.ConnectionString).Options);
 
     private async Task<Order> NewPendingOrderAsync(int productId, int quantity = 1)
@@ -53,7 +58,7 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
     private async Task<MessageDisposition> ProcessAsync(Order order, PaymentOutcome payment = PaymentOutcome.Approved)
     {
         await using var db = NewPedidosDb();
-        var processor = new OrderSagaProcessor(new EfOrderRepository(db), new DbStockClient(pg), new FixedPayments(payment), NullLogger<OrderSagaProcessor>.Instance);
+        var processor = new OrderSagaProcessor(new EfOrderRepository(db), new DbStockClient(pg), new FixedPayments(payment), new FixedRefunds(), NullLogger<OrderSagaProcessor>.Instance);
         return await processor.HandleAsync(order.ToRequestedMessage().ToBytes(), Ct);
     }
 

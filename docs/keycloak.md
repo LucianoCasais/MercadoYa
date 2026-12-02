@@ -59,7 +59,7 @@ En la web:
 
 `ServiceTokenProvider` hace `POST /realms/mercadoya/protocol/openid-connect/token` con `grant_type=client_credentials`, el client id y el secreto. El token trae `azp = orders-worker` y lo guarda en memoria hasta 30 s antes de que venza. Lo usa para:
 
-- `POST /internal/v1/stock/reservations` y `.../release` de la api;
+- `POST /internal/v1/stock/reservations`, `.../confirm` y `.../release` de la api;
 - `Payments.ChargeOrder` por gRPC (ver [`grpc-pagos.md`](./grpc-pagos.md)).
 
 ### 4.3 Validación en la api y en payments (`AddKeycloakAuth`, `MercadoYa.Shared`)

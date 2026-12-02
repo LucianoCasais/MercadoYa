@@ -1,6 +1,7 @@
 using System.Text;
 using MercadoYa.Modules.Pedidos;
 using MercadoYa.Shared;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -70,6 +71,26 @@ public class OrderSagaProcessorTests
         }
     }
 
+    private sealed class ScriptedRefunds : IPaymentRefunds
+    {
+        public RefundOutcome Outcome { get; set; } = RefundOutcome.Refunded;
+        public bool Throws { get; set; }
+        public List<(Guid OrderId, long Amount)> Refunds { get; } = [];
+
+        public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
+        {
+            if (Throws) throw new InvalidOperationException("payments caido");
+            Refunds.Add((orderId, amountCents));
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    /// Reloj fijo para probar el vencimiento sin esperar 15 minutos.
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private static Order NewOrder(InMemoryStore store, long unitPrice = 480000, int qty = 2)
     {
         var o = new Order { UserId = "u1", IdempotencyKey = Guid.NewGuid().ToString() };
@@ -85,7 +106,7 @@ public class OrderSagaProcessorTests
         Build(new InMemoryStore(), new ScriptedStock(), new ScriptedPayments());
 
     private static (OrderSagaProcessor, InMemoryStore, ScriptedStock, ScriptedPayments) Build(InMemoryStore s, ScriptedStock st, ScriptedPayments p) =>
-        (new OrderSagaProcessor(s, st, p, NullLogger<OrderSagaProcessor>.Instance), s, st, p);
+        (new OrderSagaProcessor(s, st, p, new ScriptedRefunds(), NullLogger<OrderSagaProcessor>.Instance), s, st, p);
 
     // ---- camino feliz ----
 
@@ -270,7 +291,7 @@ public class OrderSagaProcessorTests
         var store = new InMemoryStore();
         var order = NewOrder(store);
         var racing = new RacingStock(store);
-        var saga = new OrderSagaProcessor(store, racing, new ScriptedPayments(), NullLogger<OrderSagaProcessor>.Instance);
+        var saga = new OrderSagaProcessor(store, racing, new ScriptedPayments(), new ScriptedRefunds(), NullLogger<OrderSagaProcessor>.Instance);
 
         var result = await saga.HandleAsync(Message(order), CancellationToken.None);
 
@@ -288,6 +309,188 @@ public class OrderSagaProcessorTests
             throw new HttpRequestException("timeout");
         }
         public Task ReleaseAsync(Guid orderId, CancellationToken ct) { Releases++; return Task.CompletedTask; }
+    }
+
+    // ---- pedidos que vencen (B1) ----
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+
+    private static (OrderSagaProcessor Saga, InMemoryStore Store, ScriptedStock Stock, ScriptedPayments Pay, ScriptedRefunds Refunds) BuildAt(DateTimeOffset now)
+    {
+        var store = new InMemoryStore(); var stock = new ScriptedStock(); var pay = new ScriptedPayments(); var refunds = new ScriptedRefunds();
+        return (new OrderSagaProcessor(store, stock, pay, refunds, NullLogger<OrderSagaProcessor>.Instance, PendingOrderPolicy.Default, new FixedClock(now)),
+            store, stock, pay, refunds);
+    }
+
+    private static Order OldOrder(InMemoryStore store, int minutesOld)
+    {
+        var o = NewOrder(store);
+        o.CreatedAt = Now.AddMinutes(-minutesOld);
+        return o;
+    }
+
+    [Fact]
+    public async Task Un_pedido_Pendiente_de_mas_de_15_minutos_vence_sin_reservar_ni_cobrar_y_devuelve_el_cobro_y_el_stock()
+    {
+        var (saga, store, stock, pay, refunds) = BuildAt(Now);
+        var order = OldOrder(store, minutesOld: 16);
+
+        var result = await saga.HandleAsync(Message(order), CancellationToken.None);
+
+        Assert.Equal(MessageDisposition.Ack, result);
+        Assert.Equal(OrderStatus.Rechazado, order.Status);
+        Assert.Equal(RejectionReason.Vencido, order.Reason);
+        Assert.Empty(stock.Reserved);                          // un pedido vencido ya no se procesa
+        Assert.Empty(pay.Charges);
+        Assert.Equal((order.Id, order.TotalCents), Assert.Single(refunds.Refunds));   // por si un worker atrasado lo cobro (o para dejarlo Anulado)
+        Assert.Equal(order.Id, Assert.Single(stock.Released));              // por si un worker atrasado reservo
+    }
+
+    [Fact]
+    public async Task Un_pedido_de_14_minutos_todavia_se_procesa_normalmente()
+    {
+        var (saga, store, stock, pay, refunds) = BuildAt(Now);
+        var order = OldOrder(store, minutesOld: 14);
+
+        await saga.HandleAsync(Message(order), CancellationToken.None);
+
+        Assert.Equal(OrderStatus.Confirmado, order.Status);
+        Assert.Single(stock.Reserved);
+        Assert.Single(pay.Charges);
+        Assert.Empty(refunds.Refunds);
+    }
+
+    [Fact]
+    public async Task Si_Pagos_no_responde_al_vencer_el_mensaje_vuelve_a_la_cola_sin_liberar_y_la_reentrega_termina_la_compensacion()
+    {
+        var (saga, store, stock, _, refunds) = BuildAt(Now);
+        var order = OldOrder(store, minutesOld: 20);
+        refunds.Outcome = RefundOutcome.Unavailable;
+
+        Assert.Equal(MessageDisposition.Requeue, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(RejectionReason.Vencido, order.Reason);   // el pedido ya quedo vencido: lo importante se decidio
+        Assert.Empty(stock.Released);                          // el stock se libera despues de devolver la plata
+
+        refunds.Outcome = RefundOutcome.Refunded;              // Pagos vuelve y RabbitMQ reentrega
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(order.Id, Assert.Single(stock.Released));
+        Assert.Equal(2, refunds.Refunds.Count);                // idempotente: Payments responde lo mismo sin devolver dos veces
+    }
+
+    [Fact]
+    public async Task Si_la_devolucion_lanza_una_excepcion_el_mensaje_vuelve_a_la_cola()
+    {
+        var (saga, store, stock, _, refunds) = BuildAt(Now);
+        var order = OldOrder(store, minutesOld: 20);
+        refunds.Throws = true;
+
+        Assert.Equal(MessageDisposition.Requeue, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Empty(stock.Released);
+    }
+
+    [Fact]
+    public async Task Si_el_cobro_figura_sin_cobrar_el_vencimiento_igual_libera_el_stock()
+    {
+        var (saga, store, stock, _, refunds) = BuildAt(Now);
+        var order = OldOrder(store, minutesOld: 20);
+        refunds.Outcome = RefundOutcome.NothingCharged;   // Payments dejo el pedido Anulado: un cobro atrasado se rechaza
+
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(order.Id, Assert.Single(stock.Released));
+    }
+
+    [Theory]
+    [InlineData(RejectionReason.SinStock, false, false)]
+    [InlineData(RejectionReason.BrokerNoDisponible, false, false)]
+    [InlineData(RejectionReason.StockNoDisponible, false, true)]
+    [InlineData(RejectionReason.PagoFallido, false, true)]
+    [InlineData(RejectionReason.PagoNoDisponible, false, true)]
+    [InlineData(RejectionReason.Vencido, true, true)]
+    public async Task La_reentrega_de_un_pedido_rechazado_compensa_solo_lo_que_hace_falta(RejectionReason reason, bool refunded, bool released)
+    {
+        var (saga, store, stock, _, refunds) = BuildAt(Now);
+        var order = NewOrder(store);
+        Assert.True(order.TryTransition(OrderStatus.Rechazado, reason));
+
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(refunded ? 1 : 0, refunds.Refunds.Count);
+        Assert.Equal(released ? 1 : 0, stock.Released.Count);
+    }
+
+    /// Stock que, mientras este worker reserva, deja el pedido Vencido (otro proceso lo vence).
+    private sealed class ExpiringStock(InMemoryStore store) : IStockClient
+    {
+        public List<Guid> Released { get; } = [];
+        public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct)
+        {
+            store.Orders[orderId].TryTransition(OrderStatus.Rechazado, RejectionReason.Vencido);
+            return Task.FromResult(StockReserveOutcome.Reserved);
+        }
+        public Task ReleaseAsync(Guid orderId, CancellationToken ct) { Released.Add(orderId); return Task.CompletedTask; }
+    }
+
+    [Theory]
+    [InlineData(PaymentOutcome.Approved)]
+    [InlineData(PaymentOutcome.Rejected)]
+    [InlineData(PaymentOutcome.Unavailable)]
+    public async Task Si_lo_vencen_mientras_este_worker_lo_procesa_este_worker_libera_el_stock_que_reservo(PaymentOutcome payment)
+    {
+        var store = new InMemoryStore();
+        var order = NewOrder(store);
+        var stock = new ExpiringStock(store);
+        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments { Outcome = payment }, new ScriptedRefunds(), NullLogger<OrderSagaProcessor>.Instance);
+
+        var result = await saga.HandleAsync(Message(order), CancellationToken.None);
+
+        Assert.Equal(MessageDisposition.Ack, result);
+        Assert.Equal(RejectionReason.Vencido, order.Reason);   // no lo pisa: sigue vencido
+        Assert.Equal(order.Id, Assert.Single(stock.Released));              // sin esto la reserva quedaria colgada de un pedido rechazado
+    }
+
+    [Fact]
+    public async Task Si_otro_proceso_lo_vence_antes_este_worker_no_lo_vuelve_a_vencer_ni_compensa()
+    {
+        var store = new InMemoryStore();
+        var stock = new ScriptedStock(); var refunds = new ScriptedRefunds();
+        var order = OldOrder(store, minutesOld: 30);
+        var raced = new RacedStore(store);   // el pedido lo ve Pendiente, pero cuando intenta vencerlo ya lo finalizaron
+
+        var racing = new OrderSagaProcessor(raced, stock, new ScriptedPayments(), refunds, NullLogger<OrderSagaProcessor>.Instance, PendingOrderPolicy.Default, new FixedClock(Now));
+        Assert.Equal(MessageDisposition.Ack, await racing.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Empty(refunds.Refunds);
+        Assert.Empty(stock.Released);
+    }
+
+    /// Store cuyo TryFinalize siempre pierde la carrera (otro proceso gano).
+    private sealed class RacedStore(InMemoryStore inner) : ISagaOrderStore
+    {
+        public Task<Order?> FindForSagaAsync(Guid orderId, CancellationToken ct) => inner.FindForSagaAsync(orderId, ct);
+        public Task<bool> TryFinalizeAsync(Guid orderId, OrderStatus to, RejectionReason? reason, CancellationToken ct) => Task.FromResult(false);
+    }
+
+    // ---- politica de pedidos Pendiente ----
+
+    [Fact]
+    public void La_politica_usa_2_min_60_s_y_15_min_por_defecto_y_se_configura_en_segundos()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(2), PendingOrderPolicy.Default.RepublishAfter);
+        Assert.Equal(TimeSpan.FromSeconds(60), PendingOrderPolicy.Default.SweepInterval);
+        Assert.Equal(TimeSpan.FromMinutes(15), PendingOrderPolicy.Default.ExpireAfter);
+
+        var empty = PendingOrderPolicy.From(new ConfigurationBuilder().Build());
+        Assert.Equal(PendingOrderPolicy.Default, empty);
+
+        var custom = PendingOrderPolicy.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Orders:RepublishAfterSeconds"] = "5", ["Orders:SweepIntervalSeconds"] = "1.5", ["Orders:ExpireAfterSeconds"] = "30",
+        }).Build());
+        Assert.Equal(new PendingOrderPolicy(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(30)), custom);
+
+        var invalid = PendingOrderPolicy.From(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Orders:RepublishAfterSeconds"] = "abc", ["Orders:ExpireAfterSeconds"] = "-3",
+        }).Build());
+        Assert.Equal(PendingOrderPolicy.Default, invalid);   // un valor invalido no rompe: se usa el de por defecto
     }
 
     // ---- fallos transitorios y mensajes invalidos (DLQ) ----

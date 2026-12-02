@@ -1,7 +1,7 @@
 .pd { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
 @media (max-width: 760px) { .pd { grid-template-columns: 1fr; } }
 .ph { height: 340px; margin-bottom: 0; }
-img.ph { width: 100%; object-fit: contain; }
+img.ph { width: 100%; max-width: 420px; height: auto; aspect-ratio: 1 / 1; object-fit: cover; }
 .big { font-size: 30px; font-weight: 800; margin: 8px 0; }
 .gap { margin-top: 8px; }
 .skel { height: 340px; }

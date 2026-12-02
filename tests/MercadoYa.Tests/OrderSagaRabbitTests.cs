@@ -87,6 +87,7 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
                 b.Services.AddSingleton<ISagaOrderStore>(store);
                 b.Services.AddSingleton<IStockClient>(stock);
                 b.Services.AddSingleton(payments);
+                b.Services.AddSingleton<IPaymentRefunds, FakePaymentRefunds>();
                 b.Services.AddScoped<OrderSagaProcessor>();
                 b.Services.AddHostedService(sp => new OrderSagaWorker(sp.GetRequiredService<IServiceScopeFactory>(), options,
                     sp.GetRequiredService<ILogger<OrderSagaWorker>>(), requeueDelay: TimeSpan.FromMilliseconds(100)));

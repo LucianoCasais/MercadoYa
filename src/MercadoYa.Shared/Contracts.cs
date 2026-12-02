@@ -6,7 +6,8 @@ public static class KeycloakClients { public const string OrdersWorker = "orders
 public static class Headers { public const string CorrelationId = "X-Correlation-Id"; public const string IdempotencyKey = "Idempotency-Key"; }
 
 public enum OrderStatus { Pendiente, Confirmado, Rechazado, Entregado, Cancelado }
-public enum RejectionReason { SinStock, StockNoDisponible, PagoFallido, PagoNoDisponible, BrokerNoDisponible }
+/// Vencido: el pedido estuvo Pendiente mas de 15 minutos sin que el sistema pudiera procesarlo (ver PendingOrderPolicy).
+public enum RejectionReason { SinStock, StockNoDisponible, PagoFallido, PagoNoDisponible, BrokerNoDisponible, Vencido }
 
 // Mensaje OrderRequested (ver contracts/order-requested.json)
 public sealed record OrderItemMessage(int ProductId, int Quantity);

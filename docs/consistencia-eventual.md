@@ -88,8 +88,8 @@ En términos de CAP, para el stock y el cobro prioriza **consistencia** sobre di
 
 | Limitación | Qué pasa | Cómo se recuperaría |
 |---|---|---|
-| **Ventana entre guardar el pedido y publicar el mensaje** | Si la `api` cae justo después de guardar el pedido y antes de publicar, queda un pedido Pendiente sin mensaje | Mejora: patrón *Outbox* o un job que republique los Pendiente antiguos. Hoy se detecta mirando pedidos Pendiente de hace rato |
-| **Base de pedidos caída durante las 5 entregas (~50 s)** | El mensaje llega a `orders.dead` y el pedido queda Pendiente | Revisar `orders.dead`, resolver la causa y volver a publicar el mensaje (consola de RabbitMQ → exchange `orders` → *Publish message*, routing key `order.requested`). Es seguro: la SAGA es idempotente |
+| **Ventana entre guardar el pedido y publicar el mensaje** | Si la `api` cae justo después de guardar el pedido y antes de publicar, queda un pedido Pendiente sin mensaje | Se recupera solo: el barredor del worker lo vuelve a publicar a los 2 min y, si pasan 15 min sin resolverse, el pedido vence (Rechazado) y devuelve cobro y stock ([secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente)). No es un Outbox: la demora llega a unos 3 minutos |
+| **Base de pedidos caída durante las 5 entregas (~50 s)** | El mensaje llega a `orders.dead` y el pedido queda Pendiente | El barredor del worker lo vuelve a publicar a los 2 min; si la causa no se resuelve en 15 min, vence. También se puede republicar a mano (consola de RabbitMQ → exchange `orders` → *Publish message*, routing key `order.requested`). Es seguro: la SAGA es idempotente |
 | **Compensación que nunca funciona** | El pedido queda Rechazado y el stock reservado; el mensaje queda en `orders.dead` a la vista | Liberar a mano (misma operación idempotente) y descartar el mensaje |
 | **Caché del catálogo en memoria de una sola `api`** | Con varias réplicas de la `api` el catálogo podría mostrar datos de hasta 60 s atrás | Caché distribuida o invalidación por mensaje. Hoy hay una sola réplica de `api` |
 

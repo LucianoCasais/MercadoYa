@@ -1297,7 +1297,7 @@
                 "status"
               ]
             },
-            "description": "Confirmado → Entregado (o Cancelado, que libera el stock). Si el pedido no está Confirmado: 409.",
+            "description": "Confirmado → Entregado (o Cancelado, que devuelve el cobro y libera el stock). Si el pedido no está Confirmado: 409.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"Entregado\"\n}",
@@ -1457,7 +1457,7 @@
           }
         },
         {
-          "name": "Liberar la reserva",
+          "name": "Confirmar la reserva",
           "event": [
             {
               "listen": "test",
@@ -1473,7 +1473,40 @@
             "method": "POST",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/internal/v1/stock/reservations/{{reservationId}}/release",
+              "raw": "{{baseUrl}}/internal/v1/stock/reservations/{{reservationId}}/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "internal",
+                "v1",
+                "stock",
+                "reservations",
+                "{{reservationId}}",
+                "confirm"
+              ]
+            },
+            "description": "Pasa la reserva a Confirmada, como hace el worker cuando se aprueba el cobro (idempotente). Desde ahí la compensación de la SAGA ya no devuelve ese stock; solo la cancelación."
+          }
+        },
+        {
+          "name": "Cancelar la reserva confirmada",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/internal/v1/stock/reservations/{{reservationId}}/release?reason=Cancelacion",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1484,9 +1517,15 @@
                 "reservations",
                 "{{reservationId}}",
                 "release"
+              ],
+              "query": [
+                {
+                  "key": "reason",
+                  "value": "Cancelacion"
+                }
               ]
             },
-            "description": "Devuelve el stock reservado (idempotente)."
+            "description": "Devuelve el stock de la reserva confirmada, como la cancelación del admin (idempotente). Sin `reason`, el motivo es `Liberacion` y una reserva confirmada no se devuelve."
           }
         }
       ]

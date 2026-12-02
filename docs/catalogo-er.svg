@@ -65,7 +65,7 @@
 <line x1="44" y1="496" x2="448" y2="496" stroke="#eeeeea" stroke-width="1"/>
 <text x="88" y="511" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ImageUrl</text>
 <text x="208" y="511" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(500)</text>
-<text x="304" y="511" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">nulo · http/https (API)</text>
+<text x="304" y="511" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">nulo · URL o ruta /img (API)</text>
 <line x1="44" y1="517" x2="448" y2="517" stroke="#eeeeea" stroke-width="1"/>
 <text x="88" y="532" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Active</text>
 <text x="208" y="532" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">boolean</text>
@@ -130,14 +130,14 @@
 <line x1="548" y1="493" x2="942" y2="493" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="508" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Status</text>
 <text x="712" y="508" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(10)</text>
-<text x="808" y="508" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">Reservada · Liberada</text>
+<text x="808" y="508" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">ver estados abajo</text>
 <line x1="548" y1="514" x2="942" y2="514" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="529" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">CreatedAt</text>
 <text x="712" y="529" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">timestamptz</text>
 <text x="808" y="529" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default now()</text>
 <line x1="540" y1="539" x2="950" y2="539" stroke="#2e7d4f" stroke-width="0.8" stroke-opacity="0.5"/>
-<text x="550" y="551" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">PK (OrderId, ProductId): reservar dos veces el mismo pedido</text>
-<text x="550" y="568" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">    no descuenta dos veces (idempotencia)</text>
+<text x="550" y="551" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">Status: Reservada → Confirmada (vendida) o Liberada</text>
+<text x="550" y="568" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">PK (OrderId, ProductId): reserva idempotente por pedido</text>
 <rect x="996" y="70" width="248" height="190" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
 <text x="1008" y="89" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">BD mercadoya · esquema pedidos</text>
 <rect x="1012" y="110" width="216" height="99" rx="10" fill="#ffffff" stroke="#555555" stroke-width="1.5" stroke-dasharray="5 4"/>

@@ -20,7 +20,7 @@
 | `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` |
 | `Product` | Catálogo | Productos a la venta: precio en centavos, stock actual y baja lógica |
 | `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría |
-| `StockReservation` | Inventario | Stock descontado para un pedido, que se puede devolver si el pedido no se concreta |
+| `StockReservation` | Inventario | Stock descontado para un pedido. `Status`: `Reservada` (pedido en curso), `Confirmada` (cobro aprobado: stock vendido) o `Liberada` (el stock volvió) |
 
 Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `DbContext` (`CatalogoDbContext` e `InventarioDbContext`). Pedidos nunca consulta estas tablas: pide el stock por la API interna (`/internal/v1/stock/**`) y guarda en sus líneas el nombre y el precio congelados.
 
@@ -44,13 +44,16 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 |---|---|---|---|
 | Alta de producto | Admin (`POST /api/v1/admin/products`) | `INSERT` del producto y del movimiento en la misma transacción (sin movimiento si el stock inicial es 0) | `Inicial` (+stock) |
 | Reserva | Worker (`POST /internal/v1/stock/reservations`) | Por cada producto, en orden fijo de id para evitar deadlocks: `UPDATE Product SET Stock = Stock - n WHERE Id = … AND Active AND Stock >= n`. Si algún producto no alcanza, se deshace todo. Si alcanza, inserta una `StockReservation` (`Reservada`) por producto | `Venta` (−n) |
-| Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas de `Reservada` a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos | `Liberacion` (+n) si la compensa el worker; `Cancelacion` (+n) si cancela el admin |
+| Confirmación | Worker, cuando se aprueba el cobro (`POST /internal/v1/stock/reservations/{orderId}/confirm`; falta conectarla en la SAGA) | Una sola sentencia pasa las reservas de `Reservada` a `Confirmada`. No cambia el stock (ya se descontó al reservar). 404 si el pedido no tiene reserva; 409 si ya se liberó | — |
+| Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos. La compensación (`Liberacion`) solo devuelve reservas `Reservada`: nunca deshace una venta confirmada. La cancelación del admin (`Cancelacion`) devuelve también las `Confirmada` | `Liberacion` (+n) si la compensa el worker; `Cancelacion` (+n) si cancela el admin |
 | Ajuste | Admin (`PATCH /api/v1/admin/products/{id}/stock`) | `UPDATE … SET Stock = Stock + delta WHERE … AND Stock + delta >= 0`, más el movimiento, en la misma transacción. Si quedaría negativo: 409 | `Ajuste` (±delta) |
 | Baja / reactivación | Admin | Solo cambia `Active`: el stock no se toca | — |
 
 - **Idempotencia:**
   - **Reserva:** repetir la del mismo pedido no descuenta dos veces, gracias a la clave primaria `(OrderId, ProductId)` y a la consulta previa.
+  - **Confirmación:** repetirla responde 200 sin cambiar nada.
   - **Liberación:** repetirla tampoco devuelve el stock dos veces, aunque la cancelación del admin y la compensación del worker lleguen juntas.
+  - **Confirmación y liberación a la vez:** gana una de las dos sentencias. O la reserva queda `Confirmada` con el stock vendido, o queda `Liberada` con el stock devuelto una vez, y la confirmación responde 409.
 - **Caché:** cada cambio de stock confirmado invalida la caché del catálogo (`ICatalogChangeNotifier`), así la tienda no muestra stock viejo. La caché vence igual a los 60 s, como red de seguridad.
 - **`Cancelacion`:** el endpoint interno de liberación acepta el parámetro opcional `reason` (`Liberacion`, por defecto, o `Cancelacion`; cualquier otro valor da 400). El admin cancela con `Cancelacion` y la compensación de la SAGA usa `Liberacion`, así que el historial distingue un rechazo de una cancelación. Los movimientos anteriores a esta corrección quedaron con `Liberacion`.
 
@@ -85,3 +88,11 @@ WHERE r."ParentId" IS NULL ORDER BY 1, 2, 3;
 ```
 
 Para conectarse: `docker compose exec postgres psql -U mercadoya -d mercadoya`.
+
+## 7. Imágenes de producto
+
+Los 24 productos del seed traen una ilustración propia (vectorial, hecha para el proyecto; no son fotos ni imágenes de terceros) en `web/public/img/productos/`. La web la sirve desde `/img/productos/<nombre>.svg`, y el seed arma la ruta a partir del nombre del producto: minúsculas, sin tildes y con guiones (`Gaseosa cola 2,25 L` pasa a `gaseosa-cola-2-25-l.svg`). La misma regla la valida `ProductRules.IsLocalImagePath`, así que un producto nuevo del admin puede usar `/img/productos/<nombre>.svg` (también `.png`, `.jpg`, `.jpeg` o `.webp`) o una URL `http`/`https`.
+
+- **Sin imagen o imagen que no carga:** la tienda muestra el recuadro "Imagen" en lugar del icono roto.
+- **Caché:** nginx cachea las imágenes una semana (no tienen hash en el nombre, así que no se cachean "para siempre").
+- **Cambiar o agregar una imagen del seed:** copiar el archivo a `web/public/img/productos/` y, como el seed solo corre con la base vacía, recrear con `docker compose down -v` y `docker compose up -d --build`.

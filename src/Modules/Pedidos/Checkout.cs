@@ -15,6 +15,9 @@ public sealed record ProductInfo(int Id, string Name, long PriceCents, bool Acti
 public enum StockReleaseReason { Liberacion, Cancelacion }
 
 public enum StockReserveOutcome { Reserved, InsufficientStock, Unavailable }
+/// Confirmed = la reserva quedo Confirmada (ahora o antes); NotReserved = el pedido no tiene reserva; Released = su stock ya se
+/// devolvio y no se puede confirmar.
+public enum StockConfirmOutcome { Confirmed, NotReserved, Released }
 public enum PaymentOutcome { Approved, Rejected, Unavailable }
 public sealed record PaymentResult(PaymentOutcome Outcome, string? Reason = null);
 
@@ -33,6 +36,11 @@ public interface IStockClient
     /// Libera el stock indicando por que (queda en el historial de movimientos). Por defecto es la liberacion de siempre; los clientes
     /// que saben enviar el motivo (HttpStockClient y el decorador de resiliencia) lo reemplazan.
     Task ReleaseAsync(Guid orderId, StockReleaseReason reason, CancellationToken ct) => ReleaseAsync(orderId, ct);
+
+    /// Confirma la reserva de un pedido cuyo cobro se aprobo (Reservada -> Confirmada): desde ahi, la compensacion de la SAGA
+    /// ya no puede devolver ese stock; solo la cancelacion del admin. Idempotente. Por defecto responde Confirmed sin llamar a
+    /// nadie (los dobles de prueba que no lo necesitan); HttpStockClient y el decorador de resiliencia lo implementan.
+    Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct) => Task.FromResult(StockConfirmOutcome.Confirmed);
 }
 
 public interface IPaymentGateway
@@ -192,7 +200,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task<StockReserveOutcome> ReserveAsync(Order order, IReadOnlyList<OrderLineRequest> lines, CancellationToken ct)
     {
         try { return await stock.ReserveAsync(order.Id, lines, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Fallo la reserva de stock del pedido {OrderId}", order.Id);
             return StockReserveOutcome.Unavailable;
@@ -202,7 +210,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task<PaymentResult> ChargeAsync(Order order, CancellationToken ct)
     {
         try { return await payments.ChargeAsync(order.Id, order.TotalCents, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "Fallo el cobro del pedido {OrderId}", order.Id);
             return new PaymentResult(PaymentOutcome.Unavailable, "Servicio de pagos no disponible");
@@ -212,7 +220,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     private async Task ReleaseSafelyAsync(Guid orderId, CancellationToken ct)
     {
         try { await stock.ReleaseAsync(orderId, ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Compensacion fallida: en la SAGA asincrona (dia 8+) esto deja el mensaje sin ack para reintentarlo.
             logger.LogError(ex, "No se pudo liberar el stock del pedido {OrderId}", orderId);

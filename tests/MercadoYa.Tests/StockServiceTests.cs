@@ -139,6 +139,130 @@ public sealed class StockServiceTests(PostgresFixture pg)
         Assert.Equal(10, await pg.StockOfAsync(p));
     }
 
+    // ---- Confirmacion (cobro aprobado) ----
+
+    private async Task<ConfirmResult> ConfirmAsync(Guid orderId)
+    {
+        await using var db = pg.NewContext();
+        return await new StockService(db).ConfirmAsync(orderId, Ct);
+    }
+
+    private async Task ReleaseAsync(Guid orderId, string reason)
+    {
+        await using var db = pg.NewContext();
+        await new StockService(db).ReleaseAsync(orderId, reason, Ct);
+    }
+
+    [Fact]
+    public async Task Confirmar_pasa_las_reservas_a_Confirmada_sin_tocar_el_stock_ni_el_historial()
+    {
+        var p1 = await pg.NewProductAsync(stock: 10);
+        var p2 = await pg.NewProductAsync(stock: 5);
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p1, 3), (p2, 1));
+        var movements = (await pg.MovementsOfAsync(p1)).Count;
+
+        Assert.Equal(ConfirmResult.Confirmed, await ConfirmAsync(order));
+
+        Assert.All(await pg.ReservationsOfAsync(order), r => Assert.Equal("Confirmada", r.Status));
+        Assert.Equal((7, 4), (await pg.StockOfAsync(p1), await pg.StockOfAsync(p2)));
+        Assert.Equal(movements, (await pg.MovementsOfAsync(p1)).Count);   // la venta ya quedo registrada al reservar
+    }
+
+    [Fact]
+    public async Task Confirmar_dos_veces_responde_que_ya_estaba_confirmada()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p, 2));
+        await ConfirmAsync(order);
+
+        Assert.Equal(ConfirmResult.AlreadyConfirmed, await ConfirmAsync(order));   // reentrega del mensaje
+        Assert.Equal("Confirmada", Assert.Single(await pg.ReservationsOfAsync(order)).Status);
+    }
+
+    [Fact]
+    public async Task Confirmar_un_pedido_sin_reserva_responde_NotReserved() =>
+        Assert.Equal(ConfirmResult.NotReserved, await ConfirmAsync(Guid.NewGuid()));
+
+    [Fact]
+    public async Task Confirmar_una_reserva_liberada_responde_Released_y_no_la_cambia()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p, 2));
+        await ReleaseAsync(order);
+
+        Assert.Equal(ConfirmResult.Released, await ConfirmAsync(order));
+        Assert.Equal("Liberada", Assert.Single(await pg.ReservationsOfAsync(order)).Status);
+        Assert.Equal(10, await pg.StockOfAsync(p));
+    }
+
+    [Fact]
+    public async Task La_compensacion_de_la_SAGA_no_devuelve_una_reserva_confirmada()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p, 3));
+        await ConfirmAsync(order);
+
+        await ReleaseAsync(order, "Liberacion");   // por ejemplo, un mensaje viejo que llega despues de confirmar
+
+        Assert.Equal(7, await pg.StockOfAsync(p));
+        Assert.Equal("Confirmada", Assert.Single(await pg.ReservationsOfAsync(order)).Status);
+        Assert.DoesNotContain(await pg.MovementsOfAsync(p), m => m.Reason == "Liberacion");
+    }
+
+    [Fact]
+    public async Task La_cancelacion_del_admin_devuelve_una_reserva_confirmada_una_sola_vez()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p, 3));
+        await ConfirmAsync(order);
+
+        await ReleaseAsync(order, "Cancelacion");
+        await ReleaseAsync(order, "Cancelacion");   // el admin reintenta
+
+        Assert.Equal(10, await pg.StockOfAsync(p));
+        Assert.Equal("Liberada", Assert.Single(await pg.ReservationsOfAsync(order)).Status);
+        Assert.Single(await pg.MovementsOfAsync(p), m => m.Reason == "Cancelacion");
+    }
+
+    [Fact]
+    public async Task Confirmar_y_liberar_a_la_vez_nunca_dejan_una_venta_con_el_stock_devuelto()
+    {
+        // La compensacion (o el vencimiento) y la confirmacion del cobro pueden llegar juntas. Gane quien gane, el estado es
+        // coherente: o la reserva quedo Confirmada con el stock vendido, o quedo Liberada con el stock devuelto una sola vez.
+        // La confirmacion sale con un retraso distinto en cada vuelta (de 0 a ~3 ms) para probar los dos ordenes de llegada.
+        for (var i = 0; i < 30; i++)
+        {
+            var p = await pg.NewProductAsync(stock: 10);
+            var order = Guid.NewGuid();
+            await ReserveAsync(order, (p, 3));
+            var delay = TimeSpan.FromMilliseconds(i * 0.1);
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var confirm = Task.Run(async () => { await start.Task; SpinFor(delay); return await ConfirmAsync(order); });
+            var release = Task.Run(async () => { await start.Task; await ReleaseAsync(order, "Liberacion"); });
+            start.SetResult();
+            var result = await confirm;
+            await release;
+
+            var (status, stock) = (Assert.Single(await pg.ReservationsOfAsync(order)).Status, await pg.StockOfAsync(p));
+            if (result == ConfirmResult.Confirmed)
+                Assert.Equal(("Confirmada", 7), (status, stock));
+            else
+                Assert.Equal((ConfirmResult.Released, "Liberada", 10), (result, status, stock));
+        }
+    }
+
+    /// Espera activa corta (Task.Delay no baja de ~15 ms en Windows).
+    private static void SpinFor(TimeSpan time)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (watch.Elapsed < time) Thread.SpinWait(20);
+    }
+
     // ---- Ajuste manual del admin ----
 
     [Fact]

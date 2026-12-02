@@ -79,6 +79,8 @@ services:
       Keycloak__TokenUrl: http://keycloak:8080/realms/mercadoya/protocol/openid-connect/token
       Keycloak__ClientId: orders-worker
       Keycloak__ClientSecret: ${ORDERS_WORKER_SECRET:-dev-only-change-me}
+      # Pagos por gRPC: la API devuelve el cobro al cancelar un pedido (y cobra en modo Sync). El worker usa la misma direccion.
+      Payments__GrpcUrl: http://payments:8081
       # Async (por defecto) = la API publica OrderRequested y responde 202; el worker (replicas) ejecuta la SAGA.
       # Sync = la API procesa la compra en la request, sin RabbitMQ ni worker (CHECKOUT_MODE=Sync).
       Checkout__Mode: ${CHECKOUT_MODE:-Async}
@@ -105,6 +107,11 @@ services:
       Keycloak__TokenUrl: http://keycloak:8080/realms/mercadoya/protocol/openid-connect/token
       Keycloak__ClientId: orders-worker
       Keycloak__ClientSecret: ${ORDERS_WORKER_SECRET:-dev-only-change-me}
+      # Pedidos Pendiente (en segundos): el barredor revisa cada SWEEP, vuelve a publicar los que llevan REPUBLISH sin novedades y
+      # la SAGA vence a los EXPIRE. Se acortan para probarlo a mano (ver docs/pruebas-de-fallo.md, 2.8 y 2.9; en PowerShell se definen con $env:NOMBRE = "valor").
+      Orders__SweepIntervalSeconds: ${ORDERS_SWEEP_INTERVAL_SECONDS:-60}
+      Orders__RepublishAfterSeconds: ${ORDERS_REPUBLISH_AFTER_SECONDS:-120}
+      Orders__ExpireAfterSeconds: ${ORDERS_EXPIRE_AFTER_SECONDS:-900}
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }

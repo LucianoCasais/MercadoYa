@@ -30,7 +30,7 @@ public class CheckoutServiceTests
             Task.FromResult<IReadOnlyDictionary<int, ProductInfo>>(items.Where(p => ids.Contains(p.Id)).ToDictionary(p => p.Id));
     }
 
-    private sealed class ScriptedStock(StockReserveOutcome outcome = StockReserveOutcome.Reserved, bool throwOnReserve = false) : IStockClient
+    private sealed class ScriptedStock(StockReserveOutcome outcome = StockReserveOutcome.Reserved, bool throwOnReserve = false, bool timeoutOnReserve = false) : IStockClient
     {
         public int Reserves { get; private set; }
         public int Releases { get; private set; }
@@ -38,18 +38,21 @@ public class CheckoutServiceTests
         {
             Reserves++;
             if (throwOnReserve) throw new InvalidOperationException("stock caido");
+            // Timeout del HttpClient (5 s): TaskCanceledException aunque nadie haya cancelado la request.
+            if (timeoutOnReserve) throw new TaskCanceledException("timeout", new TimeoutException());
             return Task.FromResult(outcome);
         }
         public Task ReleaseAsync(Guid orderId, CancellationToken ct) { Releases++; return Task.CompletedTask; }
     }
 
-    private sealed class ScriptedPayments(PaymentOutcome outcome = PaymentOutcome.Approved, bool throwOnCharge = false) : IPaymentGateway
+    private sealed class ScriptedPayments(PaymentOutcome outcome = PaymentOutcome.Approved, bool throwOnCharge = false, bool timeoutOnCharge = false) : IPaymentGateway
     {
         public int Charges { get; private set; }
         public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct)
         {
             Charges++;
             if (throwOnCharge) throw new InvalidOperationException("payments caido");
+            if (timeoutOnCharge) throw new TaskCanceledException("timeout", new TimeoutException());
             return Task.FromResult(new PaymentResult(outcome));
         }
     }
@@ -102,6 +105,29 @@ public class CheckoutServiceTests
         Assert.Equal("StockNoDisponible", r.Order.Reason);
         Assert.Equal(1, stock.Releases);
         Assert.Equal(0, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Stock_que_excede_el_timeout_rechaza_con_StockNoDisponible_y_no_falla_la_request()
+    {
+        var stock = new ScriptedStock(timeoutOnReserve: true); var pay = new ScriptedPayments();
+        var r = await Build(new InMemoryOrders(), stock, pay).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal("Rechazado", r.Order!.Status);
+        Assert.Equal("StockNoDisponible", r.Order.Reason);
+        Assert.Equal(1, stock.Releases);
+        Assert.Equal(0, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Pagos_que_excede_el_timeout_libera_el_stock_y_rechaza_con_PagoNoDisponible()
+    {
+        var stock = new ScriptedStock(); var pay = new ScriptedPayments(timeoutOnCharge: true);
+        var r = await Build(new InMemoryOrders(), stock, pay).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal("Rechazado", r.Order!.Status);
+        Assert.Equal("PagoNoDisponible", r.Order.Reason);
+        Assert.Equal(1, stock.Releases);
     }
 
     [Fact]

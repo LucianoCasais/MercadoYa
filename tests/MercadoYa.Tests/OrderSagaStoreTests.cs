@@ -103,4 +103,89 @@ public sealed class OrderSagaStoreTests(PostgresFixture pg)
         Assert.Equal(3, order.Items[0].Quantity);
         Assert.Equal(200000L, order.TotalCents);
     }
+    // ---- barredor de pedidos Pendiente (B1): reclamo atomico con FOR UPDATE SKIP LOCKED ----
+
+    private async Task<Guid> NewPendingOrderPublishedAsync(TimeSpan ago)
+    {
+        var order = new Order { UserId = "u-barredor", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000, PublishedAt = DateTimeOffset.UtcNow - ago };
+        await using var db = NewDb();
+        Assert.True(await new EfOrderRepository(db).TryAddAsync(order, Ct));
+        return order.Id;
+    }
+
+    private async Task<IReadOnlyList<Guid>> ClaimAsync(TimeSpan olderThan, int limit = 100)
+    {
+        await using var db = NewDb();   // un contexto (y una conexion) por barredor, como cada replica del worker
+        return await new EfOrderRepository(db).ClaimStaleAsync(olderThan, limit, Ct);
+    }
+
+    private async Task<DateTimeOffset> PublishedAtAsync(Guid id)
+    {
+        await using var db = NewDb();
+        return (await new EfOrderRepository(db).FindForSagaAsync(id, Ct))!.PublishedAt;
+    }
+
+    [Fact]
+    public async Task El_barredor_reclama_los_pendientes_viejos_una_sola_vez_y_los_marca_como_publicados()
+    {
+        var viejo = await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(5));
+        var reciente = await NewPendingOrderPublishedAsync(TimeSpan.FromSeconds(5));
+
+        var first = await ClaimAsync(TimeSpan.FromMinutes(2));
+        Assert.Contains(viejo, first);
+        Assert.DoesNotContain(reciente, first);   // todavia no paso el plazo
+
+        Assert.True(await PublishedAtAsync(viejo) > DateTimeOffset.UtcNow.AddMinutes(-1));   // PublishedAt = now()
+        Assert.DoesNotContain(viejo, await ClaimAsync(TimeSpan.FromMinutes(2)));              // ya no vuelve hasta que pase otro plazo
+    }
+
+    [Fact]
+    public async Task El_barredor_no_reclama_pedidos_que_ya_no_estan_Pendiente()
+    {
+        var confirmado = await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(5));
+        var vencido = await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(5));
+        Assert.True(await FinalizeAsync(confirmado, OrderStatus.Confirmado));
+        Assert.True(await FinalizeAsync(vencido, OrderStatus.Rechazado, RejectionReason.Vencido));
+
+        var claimed = await ClaimAsync(TimeSpan.FromMinutes(2));
+
+        Assert.DoesNotContain(confirmado, claimed);
+        Assert.DoesNotContain(vencido, claimed);
+        Assert.Equal(RejectionReason.Vencido, (await ReadAsync(vencido))!.Reason);   // la base acepta el motivo Vencido
+    }
+
+    [Fact]
+    public async Task El_barredor_respeta_el_tope_por_pasada_y_reclama_primero_los_mas_viejos()
+    {
+        var masViejo = await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(30));
+        var viejo = await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(20));
+
+        var first = await ClaimAsync(TimeSpan.FromMinutes(2), limit: 1);
+        Assert.Equal(masViejo, Assert.Single(first));
+        Assert.Contains(viejo, await ClaimAsync(TimeSpan.FromMinutes(2)));   // el resto sigue en la proxima pasada
+    }
+
+    [Fact]
+    public async Task Dos_barredores_a_la_vez_nunca_reclaman_el_mismo_pedido()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 12; i++) ids.Add(await NewPendingOrderPublishedAsync(TimeSpan.FromMinutes(10)));
+
+        for (var round = 0; round < 5; round++)
+        {
+            var start = new TaskCompletionSource();
+            var claims = Enumerable.Range(0, 4).Select(_ => Task.Run(async () => { await start.Task; return await ClaimAsync(TimeSpan.FromMinutes(2)); })).ToArray();
+            start.SetResult();
+            var results = await Task.WhenAll(claims);
+
+            var mine = results.SelectMany(r => r).Where(ids.Contains).ToList();
+            Assert.Equal(mine.Count, mine.Distinct().Count());   // ningun pedido salio dos veces
+            if (round == 0) Assert.Equal(ids.Count, mine.Count); // y entre todos se llevaron los 12
+            foreach (var id in ids)   // se vuelven a envejecer para la proxima ronda
+            {
+                await using var db = NewDb();
+                await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE pedidos."Order" SET "PublishedAt" = now() - interval '10 minutes' WHERE "Id" = {id}""", Ct);
+            }
+        }
+    }
 }

@@ -28,8 +28,8 @@
   <div class="grid">
     @for (p of result()!.items; track p.id) {
       <div class="card">
-        @if (p.imageUrl) {
-          <img class="ph" [src]="p.imageUrl" [alt]="p.name" loading="lazy" />
+        @if (p.imageUrl && !brokenImages().has(p.imageUrl)) {
+          <img class="ph" [src]="p.imageUrl" [alt]="p.name" loading="lazy" (error)="markBroken(p.imageUrl)" />
         } @else {
           <div class="ph">Imagen</div>
         }

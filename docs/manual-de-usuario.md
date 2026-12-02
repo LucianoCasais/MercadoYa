@@ -179,9 +179,9 @@ La lista muestra el pedido (los primeros 8 caracteres de su identificador), el c
 - **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.).
 - **Cambiar el estado:** solo los pedidos **Confirmados** tienen botones de acción:
   - **Marcar entregado:** el pedido pasa a Entregado.
-  - **Cancelar:** el pedido pasa a Cancelado y **se libera el stock reservado**. Pide confirmación y no se puede deshacer.
+  - **Cancelar:** el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**. Pide confirmación y no se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.
 
-Los pedidos **Pendientes** todavía los está procesando el sistema y no se pueden modificar. Si ves uno por mucho tiempo, consultá a soporte técnico (ver [`mensajeria.md`](mensajeria.md#8-la-cola-de-mensajes-muertos-ordersdead)).
+Los pedidos **Pendientes** todavía los está procesando el sistema y no se pueden modificar. Si queda sin resolverse, el sistema lo vuelve a intentar solo a los 2 minutos y, si pasan 15 minutos, lo rechaza con el motivo "Venció sin procesarse (más de 15 minutos)": se devuelve el cobro si lo hubo y se libera el stock. Si ves uno por mucho tiempo, consultá a soporte técnico (ver [`mensajeria.md`](mensajeria.md#8-la-cola-de-mensajes-muertos-ordersdead)).
 
 **Recorrido de un pedido:** nace **Pendiente** y lo resuelve el sistema: pasa a **Confirmado** (pago aprobado) o a **Rechazado** (estado final). Solo desde Confirmado interviene el administrador: **Entregado** o **Cancelado** (estados finales).
 
@@ -215,4 +215,4 @@ Los pedidos **Pendientes** todavía los está procesando el sistema y no se pued
 
 **¿Dónde veo mis pedidos anteriores?** La tienda no tiene un historial de pedidos del cliente (queda fuera del alcance del proyecto). Cada pedido se consulta desde su enlace directo.
 
-**Soy administrador y cancelé un pedido. ¿El stock vuelve?** Sí: al cancelar se libera el stock reservado y el catálogo se actualiza.
+**Soy administrador y cancelé un pedido. ¿El stock vuelve?** Sí: al cancelar se devuelve el cobro, se libera el stock reservado y el catálogo se actualiza.

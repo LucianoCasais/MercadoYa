@@ -17,6 +17,7 @@ const REASONS: Record<string, string> = {
   PagoFallido: 'Pago rechazado',
   PagoNoDisponible: 'Servicio de pagos no disponible',
   BrokerNoDisponible: 'Cola de mensajes no disponible',
+  Vencido: 'Venció sin procesarse (más de 15 minutos)',
 };
 
 /** Admin · Pedidos: listado paginado con filtro por estado, detalle de cada pedido y paso a Entregado / Cancelado. */
@@ -129,14 +130,14 @@ export class AdminOrdersPage implements OnInit {
   protected change(o: AdminOrderSummary, to: AdminTargetStatus): void {
     const question =
       to === 'Cancelado'
-        ? `¿Cancelar el pedido de ${o.buyerName}? Se libera el stock reservado y no se puede deshacer.`
+        ? `¿Cancelar el pedido de ${o.buyerName}? Se devuelve el cobro, se libera el stock reservado y no se puede deshacer.`
         : `¿Marcar como entregado el pedido de ${o.buyerName}?`;
     if (!confirm(question)) return;
     this.busyId.set(o.id);
     this.api.changeStatus(o.id, to).subscribe({
       next: (updated) => {
         this.busyId.set(null);
-        this.notice.set({ ok: true, text: `Pedido de ${o.buyerName}: ${to === 'Cancelado' ? 'cancelado, stock liberado' : 'marcado como entregado'}.` });
+        this.notice.set({ ok: true, text: `Pedido de ${o.buyerName}: ${to === 'Cancelado' ? 'cancelado, cobro devuelto y stock liberado' : 'marcado como entregado'}.` });
         if (this.status && this.status !== updated.status) {
           // Con un filtro activo el pedido ya no pertenece a la lista: se vuelve a pedir.
           this.closeDetail();

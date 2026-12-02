@@ -11,27 +11,27 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 |---|---|---|
 | 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 27/11 sobre el sistema recién levantado, y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
-| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,2 s** sin límite de red, **1,0 s** en 4G y **2,3 s** en 4G lento. La API sola: 887 ms recién levantada, 35 ms desde la caché |
+| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
-| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 18 endpoints con cada rol) | **9 de 9** endpoints de admin: 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 2 internos solo aceptan al worker |
-| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (30/11) | **94,5 %** de líneas y 88,8 % de ramas (meta 50 %). Contando el código generado: 79,4 % |
+| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 19 endpoints con cada rol) | **9 de 9** endpoints de admin: 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
+| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (02/12) | **94,9 %** de líneas y 88,9 % de ramas (meta 50 %). Contando el código generado: 74,3 % |
 | 0 errores críticos abiertos | Pruebas de fallo y E2E | Ninguno abierto; el único hallazgo (menor) ya está corregido (sección 4) |
 
-### Cobertura por proyecto (30/11/2026)
+### Cobertura por proyecto (02/12/2026)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
 | Inventario / Shared | 100 % | 100 % |
-| Payments | 98,9 % | 47,4 % |
-| Pedidos | 95,2 % | 77,1 % |
+| Payments | 98,6 % | 46,2 % |
+| Pedidos | 95,7 % | 71,7 % |
 | Catálogo | 94,7 % | 89,5 % |
-| API | 93,5 % | 93,5 % |
-| Worker | 68,8 % | 68,8 % |
-| **Total** | **94,5 %** (88,8 % de ramas) | 79,4 % (73,9 % de ramas) |
+| API | 93,6 % | 93,6 % |
+| Worker | 76,1 % | 76,1 % |
+| **Total** | **94,9 %** (88,9 % de ramas) | 74,3 % (68,3 % de ramas) |
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 351 tests, todos correctos (30/11). Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 435 tests, todos correctos (02/12). Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -48,11 +48,13 @@ Se mide lo que ve el usuario: desde que pide `http://localhost:3000/tienda` hast
 node tests/e2e/medir_carga.mjs
 ```
 
-| Red (perfiles de DevTools) | Mediana | Antes de las mejoras |
-|---|---|---|
-| Sin límite | 207 ms | 219 ms |
-| 4G (9 Mbps, 60 ms) | 989 ms | 1400 ms |
-| 4G lento (1,6 Mbps, 150 ms) | 2270 ms | **4896 ms** (no cumplía) |
+| Red (perfiles de DevTools) | Mediana 30/11 (con las 12 ilustraciones de la página) | Mediana 26/11 (sin imágenes) | Antes de las mejoras |
+|---|---|---|---|
+| Sin límite | 427 ms | 207 ms | 219 ms |
+| 4G (9 Mbps, 60 ms) | 1047 ms | 989 ms | 1400 ms |
+| 4G lento (1,6 Mbps, 150 ms) | **2568 ms** | 2270 ms | **4896 ms** (no cumplía) |
+
+Cada fila es la mediana de 5 corridas con la caché vacía y sin sesión (valor "medido por la página"). Las ilustraciones y la tipografía Inter suman unos 300 ms en 4G lento, y el objetivo de 3000 ms se sigue cumpliendo con unos 430 ms de margen. Si se agregan más imágenes o más peso a la portada, hay que volver a medir.
 
 La primera medición mostró dos problemas en redes lentas, que se corrigieron:
 
@@ -79,7 +81,7 @@ python tests/e2e/verificar_permisos.py
 | `DELETE /api/v1/admin/products/{id}` | 401 | 401 | 403 | 403 | 404 (id inexistente) |
 | `PATCH /api/v1/admin/products/{id}/stock` | 401 | 401 | 403 | 403 | 400 (cuerpo vacío) |
 
-Los endpoints internos del worker (`POST /internal/v1/stock/reservations` y `.../{orderId}/release`) se prueban al revés: responden 401 sin token o con token falsificado, 403 para cliente y admin, y solo el worker entra.
+Los endpoints internos del worker (`POST /internal/v1/stock/reservations`, `.../{orderId}/confirm` y `.../{orderId}/release`) se prueban al revés: responden 401 sin token o con token falsificado, 403 para cliente y admin, y solo el worker entra.
 
 ## 2. Arranque desde cero
 
@@ -116,7 +118,7 @@ Para repetirla a mano conviene este orden, porque algunos puntos dependen de dat
 | 6 | El admin ve los pedidos | Con su estado |
 | 7 | Alta, edición y baja de un producto | La tienda refleja cada cambio |
 | 8 | Ajuste de stock +5 | Cambia el stock y queda el movimiento `Ajuste` |
-| 9 | Entregado y Cancelado | Cancelar libera el stock; un pedido Entregado ya no se puede cancelar (409) |
+| 9 | Entregado y Cancelado | Cancelar devuelve el cobro y libera el stock; un pedido Entregado ya no se puede cancelar (409) |
 | 10 | Dos compras del último stock | Una Confirmada y una Rechazada (SinStock); stock 0 |
 | 11 | Payments caído | Rechazado (PagoNoDisponible); el stock vuelve |
 | 12 | RabbitMQ caído | 503 y el pedido queda Rechazado (BrokerNoDisponible) |

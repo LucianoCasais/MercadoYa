@@ -20,8 +20,8 @@
   </div>
 } @else if (product(); as p) {
   <div class="pd">
-    @if (p.imageUrl) {
-      <img class="ph" [src]="p.imageUrl" [alt]="p.name" />
+    @if (p.imageUrl && !brokenImages().has(p.imageUrl)) {
+      <img class="ph" [src]="p.imageUrl" [alt]="p.name" (error)="markBroken(p.imageUrl)" />
     } @else {
       <div class="ph">Imagen del producto</div>
     }

@@ -120,6 +120,9 @@ public sealed class ResilientStockClient(IStockClient inner, ResiliencePipeline 
 
     public async Task ReleaseAsync(Guid orderId, StockReleaseReason reason, CancellationToken ct) =>
         await pipeline.ExecuteAsync(async token => await inner.ReleaseAsync(orderId, reason, token), ct);
+
+    public async Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct) =>
+        await pipeline.ExecuteAsync(async token => await inner.ConfirmAsync(orderId, token), ct);
 }
 
 /// Decorador del puerto de pagos. "Rechazado" es una respuesta valida y NO se reintenta. "No disponible" (devuelto o lanzado),

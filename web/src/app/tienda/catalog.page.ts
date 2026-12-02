@@ -30,6 +30,13 @@ export class CatalogPage implements OnInit {
   protected readonly error = signal('');
   protected readonly notice = signal('');
 
+  /** Imagenes que no cargaron (ruta inexistente o URL caida): se vuelve al recuadro "Imagen" en lugar del icono roto. */
+  protected readonly brokenImages = signal<ReadonlySet<string>>(new Set());
+
+  protected markBroken(url: string): void {
+    this.brokenImages.update((s) => new Set(s).add(url));
+  }
+
   private readonly retry$ = new BehaviorSubject(0);
 
   ngOnInit(): void {
