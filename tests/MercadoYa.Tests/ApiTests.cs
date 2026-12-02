@@ -163,6 +163,57 @@ public sealed class ApiTests(PostgresFixture pg) : IDisposable
     }
 
     [Fact]
+    public async Task Confirmar_la_reserva_responde_200_y_repetirla_tambien()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 4 } } })).EnsureSuccessStatusCode();
+
+        var first = await worker.PostAsync($"/internal/v1/stock/reservations/{order}/confirm", null);
+        var again = await worker.PostAsync($"/internal/v1/stock/reservations/{order}/confirm", null);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (first.StatusCode, again.StatusCode));
+        Assert.Equal("Confirmada", Assert.Single(await pg.ReservationsOfAsync(order)).Status);
+        Assert.Equal(6, await pg.StockOfAsync(p));
+    }
+
+    [Fact]
+    public async Task Confirmar_sin_reserva_responde_404_y_con_el_stock_liberado_409()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 4 } } })).EnsureSuccessStatusCode();
+        (await worker.PostAsync($"/internal/v1/stock/reservations/{order}/release", null)).EnsureSuccessStatusCode();
+
+        var sinReserva = await worker.PostAsync($"/internal/v1/stock/reservations/{Guid.NewGuid()}/confirm", null);
+        var liberada = await worker.PostAsync($"/internal/v1/stock/reservations/{order}/confirm", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, sinReserva.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, liberada.StatusCode);
+        Assert.Equal("application/problem+json", liberada.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Una_reserva_confirmada_solo_vuelve_al_stock_con_la_cancelacion()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 4 } } })).EnsureSuccessStatusCode();
+        (await worker.PostAsync($"/internal/v1/stock/reservations/{order}/confirm", null)).EnsureSuccessStatusCode();
+
+        (await worker.PostAsync($"/internal/v1/stock/reservations/{order}/release", null)).EnsureSuccessStatusCode();
+        var stockTrasLiberacion = await pg.StockOfAsync(p);
+        (await worker.PostAsync($"/internal/v1/stock/reservations/{order}/release?reason=Cancelacion", null)).EnsureSuccessStatusCode();
+
+        Assert.Equal(6, stockTrasLiberacion);   // la compensacion no deshace una venta confirmada
+        Assert.Equal(10, await pg.StockOfAsync(p));
+        Assert.Contains((4, "Cancelacion", (Guid?)order), await pg.MovementsOfAsync(p));
+    }
+
+    [Fact]
     public async Task El_ajuste_de_stock_del_admin_invalida_la_cache()
     {
         var p = await pg.NewProductAsync(stock: 10);

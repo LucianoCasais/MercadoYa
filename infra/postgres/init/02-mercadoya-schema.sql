@@ -38,11 +38,13 @@ CREATE TABLE catalogo."StockMovement" (
 );
 CREATE INDEX ix_stockmovement_product ON catalogo."StockMovement" ("ProductId", "CreatedAt" DESC);
 
+-- Status: Reservada (stock descontado, pedido en curso) -> Confirmada (cobro aprobado: vendida) o Liberada (stock devuelto).
+-- Una Confirmada solo vuelve a Liberada si el admin cancela el pedido.
 CREATE TABLE catalogo."StockReservation" (
   "OrderId"   uuid NOT NULL,
   "ProductId" integer NOT NULL REFERENCES catalogo."Product"("Id"),
   "Quantity"  integer NOT NULL CHECK ("Quantity" > 0),
-  "Status"    varchar(10) NOT NULL CHECK ("Status" IN ('Reservada','Liberada')),
+  "Status"    varchar(10) NOT NULL CHECK ("Status" IN ('Reservada','Confirmada','Liberada')),
   "CreatedAt" timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("OrderId", "ProductId")                   -- idempotencia por pedido y producto
 );

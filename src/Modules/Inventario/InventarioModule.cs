@@ -30,9 +30,22 @@ public sealed class InventarioDbContext(DbContextOptions<InventarioDbContext> op
     }
 }
 
+/// Valores de StockReservation.Status (los mismos que el CHECK de infra/postgres/init/02-mercadoya-schema.sql).
+/// Reservada -> Confirmada (cobro aprobado: el stock quedo vendido) o Liberada (el stock volvio). Confirmada solo pasa a
+/// Liberada si el admin cancela el pedido.
+public static class ReservationStatuses
+{
+    public const string Reservada = "Reservada";
+    public const string Confirmada = "Confirmada";
+    public const string Liberada = "Liberada";
+}
+
 public sealed record StockItem(int ProductId, int Quantity);
 public sealed record ReserveRequest(Guid OrderId, IReadOnlyList<StockItem> Items);
 public enum ReserveResult { Reserved, AlreadyReserved, InsufficientStock }
+/// Confirmed = esta llamada la confirmo; AlreadyConfirmed = ya estaba confirmada (repeticion); NotReserved = el pedido no tiene
+/// reserva; Released = su stock ya se devolvio y no se puede confirmar.
+public enum ConfirmResult { Confirmed, AlreadyConfirmed, NotReserved, Released }
 
 /// PATCH /api/v1/admin/products/{id}/stock. Delta positivo = ingreso de mercaderia, negativo = baja (rotura, conteo, etc.).
 /// Se usa delta y no un valor absoluto para no pisar ventas concurrentes.
@@ -77,16 +90,38 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
         }
     }
 
+    /// Confirma la reserva de un pedido cuyo cobro se aprobo: Reservada -> Confirmada. Asi se distingue una reserva en curso de
+    /// una venta concretada. No cambia el stock (ya se desconto al reservar) ni registra movimiento. Una sola sentencia
+    /// condicional: si llega junto con una liberacion, gana una de las dos y la otra ve el resultado (ver ReleaseAsync).
+    public async Task<ConfirmResult> ConfirmAsync(Guid orderId, CancellationToken ct)
+    {
+        var confirmed = await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""UPDATE catalogo."StockReservation" SET "Status" = 'Confirmada' WHERE "OrderId" = {orderId} AND "Status" = 'Reservada'""", ct);
+        if (confirmed > 0) return ConfirmResult.Confirmed;
+
+        // Nada que confirmar: todas las filas de un pedido cambian juntas, asi que tienen el mismo estado.
+        var status = await db.Reservations.AsNoTracking().Where(r => r.OrderId == orderId).Select(r => r.Status).FirstOrDefaultAsync(ct);
+        return status switch
+        {
+            null => ConfirmResult.NotReserved,
+            ReservationStatuses.Liberada => ConfirmResult.Released,
+            _ => ConfirmResult.AlreadyConfirmed,
+        };
+    }
+
     /// Libera lo reservado por el pedido. Idempotente Y seguro ante llamadas simultaneas (por ejemplo la cancelacion del admin
-    /// junto a la compensacion del worker): una sola sentencia marca las reservas Reservada -> Liberada y devuelve el stock solo
-    /// de las filas que ella misma cambio, asi que la segunda llamada no encuentra nada que liberar. Leer y despues escribir
-    /// desde EF permitia que dos llamadas leyeran "Reservada" a la vez y devolvieran el stock dos veces.
+    /// junto a la compensacion del worker): una sola sentencia pasa las reservas a Liberada y devuelve el stock solo de las
+    /// filas que ella misma cambio, asi que la segunda llamada no encuentra nada que liberar. Leer y despues escribir desde EF
+    /// permitia que dos llamadas leyeran "Reservada" a la vez y devolvieran el stock dos veces.
+    /// - "Liberacion" (compensacion de la SAGA) devuelve solo reservas en curso (Reservada): nunca deshace una venta confirmada.
+    /// - "Cancelacion" (el admin cancela el pedido) devuelve tambien las Confirmada.
     public async Task ReleaseAsync(Guid orderId, string reason, CancellationToken ct)
     {
+        var includeConfirmed = reason == "Cancelacion";
         var released = await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH released AS (
                 UPDATE catalogo."StockReservation" SET "Status" = 'Liberada'
-                WHERE "OrderId" = {orderId} AND "Status" = 'Reservada'
+                WHERE "OrderId" = {orderId} AND ("Status" = 'Reservada' OR ({includeConfirmed} AND "Status" = 'Confirmada'))
                 RETURNING "ProductId", "Quantity"),
             restocked AS (
                 UPDATE catalogo."Product" p SET "Stock" = p."Stock" + r."Quantity"
@@ -164,9 +199,24 @@ public static class InventarioModule
         })
          .WithTags("Interno - Stock")
          .WithSummary("Liberar el stock de un pedido")
-         .WithDescription("Uso interno del worker (compensación de la SAGA). Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces. `reason` (opcional) es el motivo del movimiento: `Liberacion` (por defecto) o `Cancelacion`.")
+         .WithDescription("Uso interno del worker (compensación de la SAGA) y de la cancelación del admin. Devuelve al stock lo reservado por el pedido. Es idempotente: repetirla no devuelve el stock dos veces. `reason` (opcional) es el motivo del movimiento: con `Liberacion` (por defecto) solo vuelven las reservas en curso (`Reservada`), nunca una venta confirmada; con `Cancelacion` también vuelven las `Confirmada`.")
          .Produces(StatusCodes.Status200OK)
          .ProducesValidationProblem();
+        g.MapPost("/reservations/{orderId:guid}/confirm", async (Guid orderId, StockService s, CancellationToken ct) =>
+            await s.ConfirmAsync(orderId, ct) switch
+            {
+                ConfirmResult.Confirmed or ConfirmResult.AlreadyConfirmed => Results.Ok(),
+                ConfirmResult.NotReserved => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Reserva no encontrada",
+                    detail: $"El pedido {orderId} no tiene stock reservado."),
+                _ => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Reserva liberada",
+                    detail: $"El stock del pedido {orderId} ya se devolvio: no se puede confirmar."),
+            })
+         .WithTags("Interno - Stock")
+         .WithSummary("Confirmar la reserva de un pedido")
+         .WithDescription("Uso interno del worker, después de que se aprueba el cobro. Pasa las reservas del pedido de `Reservada` a `Confirmada` (stock vendido). No cambia el stock, que ya se descontó al reservar. Es idempotente: repetirla responde 200. Responde 404 si el pedido no tiene reserva y 409 si su stock ya se liberó.")
+         .Produces(StatusCodes.Status200OK)
+         .ProducesProblem(StatusCodes.Status404NotFound)
+         .ProducesProblem(StatusCodes.Status409Conflict);
         return app;
     }
 

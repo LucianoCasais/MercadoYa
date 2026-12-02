@@ -129,6 +129,54 @@ public class HttpStockClientTests
     }
 
     [Fact]
+    public async Task Confirmar_hace_POST_a_la_ruta_del_pedido_con_token()
+    {
+        var (client, api, _) = Stock(_ => new HttpResponseMessage(HttpStatusCode.OK));
+
+        Assert.Equal(StockConfirmOutcome.Confirmed, await client.ConfirmAsync(OrderId, default));
+
+        var req = Assert.Single(api.Requests);
+        Assert.Equal((HttpMethod.Post, $"http://api/internal/v1/stock/reservations/{OrderId}/confirm", "Bearer tok-1"), (req.Method, req.Url, req.Auth));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, StockConfirmOutcome.NotReserved)]
+    [InlineData(HttpStatusCode.Conflict, StockConfirmOutcome.Released)]
+    public async Task Confirmar_traduce_404_y_409(HttpStatusCode code, StockConfirmOutcome expected)
+    {
+        var (client, _, _) = Stock(_ => new HttpResponseMessage(code));
+        Assert.Equal(expected, await client.ConfirmAsync(OrderId, default));
+    }
+
+    [Fact]
+    public async Task Confirmar_con_otro_error_lanza_excepcion()
+    {
+        var (client, _, _) = Stock(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.ConfirmAsync(OrderId, default));
+    }
+
+    [Fact]
+    public async Task El_decorador_de_resiliencia_envia_la_confirmacion_y_la_reintenta_ante_un_503()
+    {
+        // Si ResilientStockClient no implementara ConfirmAsync, usaria el metodo por defecto de IStockClient y la confirmacion
+        // nunca llegaria a la API (0 requests).
+        var calls = 0;
+        var (client, api, _) = Stock(_ => new HttpResponseMessage(++calls <= 2 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+        var resilient = new ResilientStockClient(client, ResiliencePipelines.Create("stock-test",
+            new ResilienceOptions(TimeSpan.FromSeconds(5), 3, TimeSpan.FromMilliseconds(1), 0.5, 1000, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30))));
+
+        Assert.Equal(StockConfirmOutcome.Confirmed, await resilient.ConfirmAsync(OrderId, default));
+        Assert.Equal(3, api.Requests.Count);   // dos 503 reintentados y el 200
+    }
+
+    [Fact]
+    public async Task Un_doble_de_prueba_sin_ConfirmAsync_responde_Confirmed_sin_llamar_a_nadie()
+    {
+        IStockClient fake = new FakeStockClient();
+        Assert.Equal(StockConfirmOutcome.Confirmed, await fake.ConfirmAsync(OrderId, default));
+    }
+
+    [Fact]
     public async Task Varias_llamadas_reutilizan_el_mismo_token()
     {
         var (client, api, keycloak) = Stock(_ => new HttpResponseMessage(HttpStatusCode.OK));

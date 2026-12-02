@@ -12,6 +12,8 @@ namespace MercadoYa.Modules.Pedidos;
 /// - Reservar: 200 = reservado (tambien si ya estaba reservado), 409 = sin stock; cualquier otra respuesta lanza excepcion
 ///   (el CheckoutService la traduce a StockNoDisponible).
 /// - Liberar: idempotente; si la respuesta no es exitosa lanza excepcion.
+/// - Confirmar: 200 = confirmada (tambien si ya lo estaba), 404 = sin reserva, 409 = stock ya liberado; cualquier otra
+///   respuesta lanza excepcion (los 5xx y las caidas los reintenta el decorador de resiliencia).
 public sealed class HttpStockClient(HttpClient http, ServiceTokenProvider tokens) : IStockClient
 {
     public async Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct)
@@ -21,6 +23,15 @@ public sealed class HttpStockClient(HttpClient http, ServiceTokenProvider tokens
         if (res.StatusCode == HttpStatusCode.Conflict) return StockReserveOutcome.InsufficientStock;
         res.EnsureSuccessStatusCode();
         return StockReserveOutcome.Reserved;
+    }
+
+    public async Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct)
+    {
+        using var res = await SendAsync(HttpMethod.Post, $"/internal/v1/stock/reservations/{orderId}/confirm", null, ct);
+        if (res.StatusCode == HttpStatusCode.NotFound) return StockConfirmOutcome.NotReserved;
+        if (res.StatusCode == HttpStatusCode.Conflict) return StockConfirmOutcome.Released;
+        res.EnsureSuccessStatusCode();
+        return StockConfirmOutcome.Confirmed;
     }
 
     public Task ReleaseAsync(Guid orderId, CancellationToken ct) => ReleaseAsync(orderId, StockReleaseReason.Liberacion, ct);
