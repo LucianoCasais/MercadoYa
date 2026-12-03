@@ -23,7 +23,7 @@ service Payments {
   rpc RefundOrder (RefundOrderRequest) returns (RefundOrderReply);
 }
 message ChargeOrderRequest { string order_id = 1; int64 amount_cents = 2; }
-message ChargeOrderReply   { PaymentStatus status = 1; string reason = 2; }   // APROBADO o RECHAZADO
+message ChargeOrderReply   { PaymentStatus status = 1; string reason = 2; }   // APROBADO o RECHAZADO (con motivo)
 message RefundOrderRequest { string order_id = 1; int64 amount_cents = 2; }   // amount_cents: el total que se cobró
 message RefundOrderReply   { RefundStatus status = 1; }                       // REEMBOLSADO o SIN_COBRO
 ```
@@ -39,6 +39,17 @@ message RefundOrderReply   { RefundStatus status = 1; }                       //
 | `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `UNKNOWN`, `RESOURCE_EXHAUSTED`, `ABORTED` | Falla transitoria (servicio caído, lento o su base sin responder) | Polly reintenta. Cuenta para el circuit breaker. Si se agotan los intentos: `Rechazado (PagoNoDisponible)` y el stock vuelve |
 | `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, otros | Error de datos o de configuración (no se arregla reintentando) | No reintenta. Lo registra como error y deja el pedido `Rechazado (PagoNoDisponible)` con el stock liberado |
 
+**Motivos del rechazo.** `reason` es un código de una lista cerrada, como el motivo del pedido (`Order.Reason`), no texto libre. Así se traduce cada respuesta al estado final del pedido:
+
+| Respuesta de payments | `reason` | Se guarda en `PaymentRecord` | El pedido queda |
+|---|---|---|---|
+| `RECHAZADO` | `ImporteRechazado` (la regla del 999) | `Rechazado` con ese motivo (`CHECK`: es el único motivo que se guarda, y solo en los rechazos) | `Rechazado (PagoFallido)` |
+| `RECHAZADO` | `CobroReembolsado` (el cobro ya se devolvió) | Nada nuevo: sigue `Reembolsado` | `Rechazado (PagoFallido)` si todavía estaba Pendiente |
+| `RECHAZADO` | `PedidoAnulado` (se pidió la devolución antes de cobrar) | Nada nuevo: sigue `Anulado` | `Rechazado (PagoFallido)` si todavía estaba Pendiente |
+| `UNAVAILABLE` u otro error, después de los reintentos | — | Nada | `Rechazado (PagoNoDisponible)` |
+
+Cualquier `RECHAZADO` termina en `PagoFallido`: para el pedido importa que el cobro no se hizo, no la causa. La causa queda en payments y en los logs.
+
 ### 3.2 Devolución (`RefundOrder`)
 
 Devuelve el cobro de un pedido que se cancela o que vence. Es siempre por el total: `amount_cents` tiene que ser el importe cobrado.
@@ -48,7 +59,7 @@ Devuelve el cobro de un pedido que se cancela o que vence. Es siempre por el tot
 | Cobro `Aprobado` | `REEMBOLSADO` | Pasa a `Reembolsado`, con la fecha en `RefundedAt` |
 | Ya `Reembolsado` (devolución repetida) | `REEMBOLSADO` | Nada cambia: nunca se devuelve dos veces |
 | Cobro `Rechazado` | `SIN_COBRO` | Nada cambia: no se había cobrado |
-| Todavía sin cobro | `SIN_COBRO` | Se guarda `Anulado`: un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` ("Pedido anulado antes del cobro") |
+| Todavía sin cobro | `SIN_COBRO` | Se guarda `Anulado`: un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` con motivo `PedidoAnulado` |
 | Otro importe que el cobrado | `FAILED_PRECONDITION` | Nada cambia |
 
 Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMISSION_DENIED`) son los mismos que en el cobro.

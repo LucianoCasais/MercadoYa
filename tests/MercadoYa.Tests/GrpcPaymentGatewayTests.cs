@@ -111,7 +111,7 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
     {
         var r = await Gateway(_host.Server.CreateHandler()).ChargeAsync(Guid.NewGuid(), 999, CancellationToken.None);
 
-        Assert.Equal((PaymentOutcome.Rejected, "Pago simulado rechazado"), (r.Outcome, r.Reason));
+        Assert.Equal((PaymentOutcome.Rejected, "ImporteRechazado"), (r.Outcome, r.Reason));
     }
 
     [Fact]
@@ -241,7 +241,7 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
         var late = await gw.ChargeAsync(order, 480000, CancellationToken.None);
 
         Assert.Equal(RefundOutcome.NothingCharged, r);
-        Assert.Equal((PaymentOutcome.Rejected, "Pedido anulado antes del cobro"), (late.Outcome, late.Reason));
+        Assert.Equal((PaymentOutcome.Rejected, "PedidoAnulado"), (late.Outcome, late.Reason));
     }
 
     [Fact]

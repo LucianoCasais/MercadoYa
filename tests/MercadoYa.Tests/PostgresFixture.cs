@@ -77,7 +77,7 @@ public sealed class PostgresFixture : IAsyncLifetime
     }
 
     /// Busca un archivo del repositorio subiendo desde la carpeta bin del test.
-    private static string RepoFile(params string[] parts)
+    public static string RepoFile(params string[] parts)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {

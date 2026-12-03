@@ -51,6 +51,9 @@ public class ProductRulesTests
     [InlineData("/img/productos/.svg")]
     [InlineData("//evil.example.com/img/productos/yerba.svg")]
     [InlineData("img/productos/yerba.svg")]
+    // URLs que Uri acepta pero el CHECK de la base no ('^https?://\S+$'): la API las rechaza antes (400 y no 500).
+    [InlineData("http:/cdn.example.com/yerba.png")]
+    [InlineData("https://cdn.example.com/yerba mate.png")]
     public void Imagen_debe_ser_url_http_o_ruta_de_productos(string url)
     {
         var errors = ProductRules.ValidateCreate(Valid() with { ImageUrl = url });
@@ -59,6 +62,7 @@ public class ProductRulesTests
 
     [Theory]
     [InlineData("https://cdn.example.com/yerba.png")]
+    [InlineData("HTTPS://CDN.example.com/Yerba.png")]
     [InlineData("http://localhost:3000/img/productos/yerba-mate-1kg.svg")]
     [InlineData("/img/productos/yerba-mate-1kg.svg")]
     [InlineData("/img/productos/fideos-mostachol-500g.png")]

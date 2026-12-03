@@ -4,29 +4,48 @@
 CREATE SCHEMA IF NOT EXISTS catalogo;
 CREATE SCHEMA IF NOT EXISTS pedidos;
 
--- Arbol de categorias (Categoria > Subcategoria > Hoja) para el menu del catalogo.
--- "ParentId" NULL = categoria raiz. Los productos apuntan a cualquier nodo (normalmente una hoja).
-CREATE TABLE catalogo."Category" (
-  "Id"       integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  "Name"     varchar(80) NOT NULL,
-  "ParentId" integer REFERENCES catalogo."Category"("Id"),
-  CHECK ("ParentId" IS NULL OR "ParentId" <> "Id")
-);
-CREATE UNIQUE INDEX ux_category_parent_name ON catalogo."Category" (COALESCE("ParentId", 0), "Name");
-CREATE INDEX ix_category_parent ON catalogo."Category" ("ParentId");
+-- Busqueda "contiene" por nombre con indice de trigramas (ver ix_product_search). Extension incluida en PostgreSQL.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+-- Arbol de categorias (Categoria > Subcategoria > Hoja) para el menu del catalogo. "ParentId" NULL = categoria raiz.
+-- Level: 1 raiz, 2 subcategoria, 3 hoja. La clave foranea compuesta (ParentId, ParentLevel) -> (Id, Level) obliga a que cada
+-- categoria este exactamente un nivel debajo de su padre: asi no puede haber ciclos (A -> B -> A, ni una categoria madre de si
+-- misma) ni mas de 3 niveles. MATCH FULL: o tiene padre y nivel del padre, o no tiene ninguno de los dos.
+CREATE TABLE catalogo."Category" (
+  "Id"          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  "Name"        varchar(80) NOT NULL CHECK ("Name" ~ '\S'),          -- al menos un caracter que no sea espacio
+  "ParentId"    integer,
+  "Level"       smallint NOT NULL DEFAULT 1 CHECK ("Level" BETWEEN 1 AND 3),
+  "ParentLevel" smallint,
+  CONSTRAINT ux_category_id_level UNIQUE ("Id", "Level"),             -- destino de la clave foranea compuesta
+  CONSTRAINT fk_category_parent FOREIGN KEY ("ParentId", "ParentLevel")
+    REFERENCES catalogo."Category" ("Id", "Level") MATCH FULL,
+  CONSTRAINT ck_category_level CHECK (("ParentId" IS NULL AND "Level" = 1) OR ("ParentId" IS NOT NULL AND "Level" = "ParentLevel" + 1)),
+  -- Sin nombres repetidos entre hermanas. NULLS NOT DISTINCT: tampoco entre raices (en un UNIQUE comun, los NULL no chocan).
+  -- Tambien sirve de indice de la clave foranea (su primera columna es ParentId).
+  CONSTRAINT ux_category_parent_name UNIQUE NULLS NOT DISTINCT ("ParentId", "Name")
+);
+
+-- Validaciones que tambien hace la API (ProductRules), para que la base las garantice ante scripts u otros servicios.
 CREATE TABLE catalogo."Product" (
   "Id"          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  "Name"        varchar(150) NOT NULL,
-  "Description" text NOT NULL DEFAULT '',
+  "Name"        varchar(150) NOT NULL CHECK ("Name" ~ '\S'),         -- al menos un caracter que no sea espacio
+  "Description" varchar(2000) NOT NULL DEFAULT '',
   "PriceCents"  bigint NOT NULL CHECK ("PriceCents" > 0),
   "Stock"       integer NOT NULL CHECK ("Stock" >= 0),   -- nunca negativo: respalda la reserva atomica
   "CategoryId"  integer NOT NULL REFERENCES catalogo."Category"("Id"),
-  "ImageUrl"    varchar(500),
+  -- URL http(s) o imagen servida por la web (/img/productos/<nombre-en-minusculas>.<svg|png|jpg|jpeg|webp>)
+  "ImageUrl"    varchar(500) CHECK ("ImageUrl" ~* '^https?://\S+$'
+                                    OR "ImageUrl" ~ '^/img/productos/[a-z0-9]+(-[a-z0-9]+)*\.(svg|png|jpg|jpeg|webp)$'),
   "Active"      boolean NOT NULL DEFAULT true            -- baja logica
 );
-CREATE INDEX ix_product_name_lower ON catalogo."Product" (lower("Name"));
-CREATE INDEX ix_product_category   ON catalogo."Product" ("CategoryId") WHERE "Active";
+-- Listado paginado de la tienda y del admin: ORDER BY "Name", "Id" (la tienda filtra ademas por "Active").
+CREATE INDEX ix_product_name ON catalogo."Product" ("Name", "Id");
+-- Busqueda por nombre sin tildes: la misma expresion que arma SearchText (translate(lower(Name), ...) LIKE '%texto%').
+-- Si cambian las cadenas de SearchText hay que cambiarlas aca (lo controla un test).
+CREATE INDEX ix_product_search ON catalogo."Product"
+  USING gin (translate(lower("Name"), 'áàäâãéèëêíìïîóòöôõúùüû', 'aaaaaeeeeiiiiooooouuuu') gin_trgm_ops);
+CREATE INDEX ix_product_category ON catalogo."Product" ("CategoryId") WHERE "Active";
 
 -- Historial de stock. Quien hizo cada movimiento:
 --   Admin    alta de un producto (Inicial) y ajuste manual (Ajuste), con su usuario de Keycloak (ActorId = claim sub) y su nombre.

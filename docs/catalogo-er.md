@@ -17,7 +17,7 @@
 
 | Tabla | Módulo dueño | Qué guarda |
 |---|---|---|
-| `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` |
+| `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` y su nivel (`Level` 1 a 3) |
 | `Product` | Catálogo | Productos a la venta: precio en centavos, stock actual y baja lógica |
 | `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría: cantidad, motivo, pedido y quién lo hizo (`ActorType`, `ActorId`, `ActorName`) |
 | `StockReservation` | Inventario | Stock descontado para un pedido. `Status`: `Reservada` (pedido en curso), `Confirmada` (cobro aprobado: stock vendido) o `Liberada` (el stock volvió) |
@@ -29,7 +29,9 @@ Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `
 | Decisión | Por qué |
 |---|---|
 | Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. `GET /api/v1/products?categoryId=` incluye todos los descendientes (`CategoryTree.DescendantIds`). La web no filtra por categoría porque el acta lo deja fuera; la API conserva el parámetro |
-| `UNIQUE (COALESCE(ParentId, 0), Name)` | Evita dos categorías hermanas con el mismo nombre. El `COALESCE` es necesario para las raíces: en un `UNIQUE` común, dos `NULL` no chocan y se podrían repetir |
+| `UNIQUE NULLS NOT DISTINCT (ParentId, Name)` | Evita dos categorías hermanas con el mismo nombre, también entre raíces: en un `UNIQUE` común dos `NULL` no chocan y se podrían repetir dos raíces iguales. `NULLS NOT DISTINCT` (PostgreSQL 15+) los trata como iguales |
+| Nivel de cada categoría (`Level`, `ParentLevel`) | La clave foránea compuesta `(ParentId, ParentLevel) → (Id, Level)` y el `CHECK Level = ParentLevel + 1` obligan a que cada categoría esté exactamente un nivel debajo de su padre. Así **no puede haber ciclos** (A → B → A, ni una categoría madre de sí misma) ni más de 3 niveles (`CHECK Level BETWEEN 1 AND 3`), sin triggers. `MATCH FULL`: o tiene padre y nivel del padre, o ninguno de los dos |
+| Validaciones también en la base | Lo mismo que valida la API (`ProductRules`) lo garantiza la base ante un script u otro servicio: nombre de producto y de categoría con al menos un carácter visible (`CHECK Name ~ '\S'`), descripción de hasta 2000 caracteres (`varchar(2000)`) e imagen `http(s)://…` o `/img/productos/<nombre>.<svg\|png\|jpg\|jpeg\|webp>` (`CHECK` con la misma expresión regular). La API rechaza antes con 400 y un mensaje por campo; la base es la última barrera |
 | Importes en centavos (`bigint`) | Sin errores de redondeo: $ 4.800,00 se guarda como 480000 |
 | `CHECK (Stock >= 0)` | La base nunca acepta stock negativo, aunque falle la lógica de la API. Respalda la reserva atómica |
 | Baja lógica (`Active = false`) | El producto deja de verse en la tienda (el detalle da 404), pero los pedidos que lo incluyen siguen intactos y se puede reactivar |
@@ -74,15 +76,29 @@ Cada `StockMovement` guarda quién lo hizo:
 
 ## 5. Índices
 
-| Índice | Para qué |
-|---|---|
-| `ix_product_name_lower` (`lower(Name)`) | Se creó para buscar por nombre sin distinguir mayúsculas. Hoy no lo usa ninguna consulta (ver el párrafo de abajo) |
-| `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos, que son los que lista la tienda por categoría |
-| `ix_stockmovement_product` (`ProductId, Id DESC`) | Historial de stock de un producto, del más nuevo al más viejo (sección 4.1) |
-| `ix_category_parent` (`ParentId`) | Hijas de una categoría |
-| `ux_category_parent_name` | La unicidad de la sección 3 |
+Cada índice existe porque lo usa una consulta real. PostgreSQL **no** indexa solo las claves foráneas, así que también se indica qué pasa con cada una.
 
-La búsqueda de la tienda es por "contiene" y desde el 26/11 ignora tildes: `translate(lower(Name), 'áéí…', 'aei…') LIKE '%texto%'`. Ningún índice B-tree acelera un `LIKE` que empieza con `%`. Con 24 productos no importa; a escala se usaría un índice de trigramas (`pg_trgm`) sobre esa expresión.
+| Consulta | Índice | Notas |
+|---|---|---|
+| Listado paginado de la tienda y del admin (`ORDER BY Name, Id`) | `ix_product_name` (`Name, Id`) | Recorre en orden y corta en la página: no ordena toda la tabla |
+| Búsqueda por nombre sin tildes (`translate(lower(Name), …) LIKE '%texto%'`) | `ix_product_search` (GIN de trigramas, extensión `pg_trgm`) | Es la única forma de indexar un "contiene". La expresión del índice es exactamente la que genera EF desde `SearchText` (un test controla que no se separen) |
+| Productos de una categoría (`?categoryId=`) | `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos |
+| Historial de stock de un producto (`ORDER BY Id DESC`) | `ix_stockmovement_product` (`ProductId, Id DESC`) | También es el índice de la clave foránea `ProductId` |
+| Hijas de una categoría y clave foránea `ParentId` | `ux_category_parent_name` (`ParentId, Name`) | El `UNIQUE` de la sección 3 tiene `ParentId` como primera columna, así que sirve para las dos cosas |
+| Reservas de un pedido | Clave primaria de `StockReservation` (`OrderId, ProductId`) | Se buscan siempre por pedido |
+| Clave foránea `StockReservation.ProductId` | Sin índice propio | Solo se usaría al borrar un producto, y los productos nunca se borran (baja lógica) |
+
+`ix_product_name_lower`, que existía antes, se sacó: la búsqueda es por "contiene" y nunca lo usaba.
+
+**Evidencia (03/12/2026).** Con 24 productos PostgreSQL recorre la tabla entera, porque es más barato. Para medir con volumen se cargaron 50.000 productos en una base descartable y se corrieron las consultas que genera la API, sin forzar el plan:
+
+| Consulta | Plan que eligió PostgreSQL | Tiempo |
+|---|---|---|
+| Total de la búsqueda "yerba" (501 resultados) | Bitmap Index Scan sobre `ix_product_search` | 4,3 ms (sin índices: 362 ms) |
+| Página de la búsqueda | Index Scan sobre `ix_product_name` | 8,3 ms |
+| Página 2 del listado | Index Scan sobre `ix_product_name` | 0,07 ms |
+
+Después de una carga masiva, el índice GIN rinde recién cuando `VACUUM` incorpora las filas nuevas (antes quedan en su lista de pendientes). En funcionamiento normal lo hace solo el autovacuum de PostgreSQL.
 
 ## 6. Consultas útiles
 

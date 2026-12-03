@@ -6,13 +6,16 @@ namespace MercadoYa.Payments;
 
 /// Regla del cobro SIMULADO (el acta excluye pasarelas reales). Para poder probar el rechazo desde la tienda:
 /// los importes cuyos centavos terminan en 999 se rechazan (por ejemplo un producto de $ 9,99); el resto se aprueba.
+/// Los motivos de rechazo son codigos de una lista cerrada (como Order.Reason), no texto libre. Cualquier RECHAZADO termina
+/// en el pedido como PagoFallido (ver docs/grpc-pagos.md).
 public static class PaymentRules
 {
-    public const string RejectedReason = "Pago simulado rechazado";
-    /// Motivo con el que se rechaza un cobro repetido de un pedido cuyo cobro ya se devolvio.
-    public const string RefundedReason = "Cobro ya reembolsado";
-    /// Motivo con el que se rechaza el cobro de un pedido anulado (se pidio la devolucion antes de cobrar).
-    public const string VoidedReason = "Pedido anulado antes del cobro";
+    /// La regla del cobro simulado rechazo el importe. Es el unico motivo que se guarda (CHECK de PaymentRecord.Reason).
+    public const string RejectedReason = "ImporteRechazado";
+    /// Respuesta a un cobro repetido de un pedido cuyo cobro ya se devolvio (no se guarda: el registro queda Reembolsado).
+    public const string RefundedReason = "CobroReembolsado";
+    /// Respuesta al cobro de un pedido anulado, al que se le pidio la devolucion antes de cobrar (el registro queda Anulado).
+    public const string VoidedReason = "PedidoAnulado";
 
     public static bool IsRejected(long amountCents) => amountCents % 1000 == 999;
 }
