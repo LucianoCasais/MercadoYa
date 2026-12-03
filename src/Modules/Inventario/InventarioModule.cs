@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using MercadoYa.Shared;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -11,6 +12,34 @@ public sealed class StockMovement
 {
     public long Id { get; set; } public int ProductId { get; set; } public int Delta { get; set; }
     public string Reason { get; set; } = ""; public Guid? OrderId { get; set; } public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// Quien hizo el movimiento (ver StockActor): Admin con su usuario de Keycloak, o Sistema.
+    public string ActorType { get; set; } = ""; public string? ActorId { get; set; } public string ActorName { get; set; } = "";
+
+    /// Movimiento nuevo firmado por `actor`.
+    public static StockMovement By(StockActor actor, int productId, int delta, string reason, Guid? orderId = null) => new()
+    {
+        ProductId = productId, Delta = delta, Reason = reason, OrderId = orderId,
+        ActorType = actor.Type, ActorId = actor.Id, ActorName = actor.Name,
+    };
+}
+
+/// Valores de StockMovement.ActorType (los mismos que el CHECK de infra/postgres/init/02-mercadoya-schema.sql).
+public static class StockActorTypes
+{
+    public const string Admin = "Admin";
+    public const string Sistema = "Sistema";
+}
+
+/// Quien hizo un movimiento de stock: un admin (Id = claim sub de Keycloak) o un componente del sistema (sin Id).
+public sealed record StockActor(string Type, string? Id, string Name)
+{
+    /// Reservas, confirmaciones y liberaciones: llegan por los endpoints internos (client orders-worker), desde la SAGA del
+    /// worker, el checkout sincrono o la cancelacion del admin. El pedido queda en OrderId; quien lo cancelo, en su historial.
+    public static readonly StockActor Pedidos = new(StockActorTypes.Sistema, null, "Procesamiento de pedidos");
+
+    /// El admin que hace la request, con su usuario y su nombre del token.
+    public static StockActor Admin(ClaimsPrincipal user) =>
+        new(StockActorTypes.Admin, TokenUser.Id(user), TokenUser.DisplayName(user, fallback: "Admin"));
 }
 public sealed class StockReservation
 {
@@ -25,7 +54,14 @@ public sealed class InventarioDbContext(DbContextOptions<InventarioDbContext> op
     protected override void OnModelCreating(ModelBuilder m)
     {
         m.HasDefaultSchema("catalogo");   // comparte esquema con Catalogo, pero cada modulo tiene su DbContext
-        m.Entity<StockMovement>(e => { e.ToTable("StockMovement"); e.Property(x => x.Reason).HasMaxLength(20); });
+        m.Entity<StockMovement>(e =>
+        {
+            e.ToTable("StockMovement");
+            e.Property(x => x.Reason).HasMaxLength(20);
+            e.Property(x => x.ActorType).HasMaxLength(10);
+            e.Property(x => x.ActorId).HasMaxLength(64);
+            e.Property(x => x.ActorName).HasMaxLength(TokenUser.MaxNameLength);
+        });
         m.Entity<StockReservation>(e => { e.ToTable("StockReservation"); e.HasKey(x => new { x.OrderId, x.ProductId }); });
     }
 }
@@ -54,6 +90,14 @@ public sealed record StockAdjustedDto(int ProductId, int Stock);
 public enum AdjustOutcome { Adjusted, NotFound, WouldBeNegative }
 public sealed record AdjustResult(AdjustOutcome Outcome, int Stock = 0);
 
+/// Un movimiento del historial. StockAfter = stock que quedo despues del movimiento, calculado hacia atras desde el stock
+/// actual (asi las filas mas nuevas siempre coinciden con el stock real). ActorId solo viene en los movimientos de un admin.
+public sealed record StockMovementDto(long Id, int Delta, string Reason, Guid? OrderId, string ActorType, string? ActorId,
+    string ActorName, int StockAfter, DateTimeOffset CreatedAt);
+/// GET /api/v1/admin/products/{id}/stock/history: el producto, su stock actual y una pagina de movimientos (los mas nuevos primero).
+public sealed record StockHistoryDto(int ProductId, string ProductName, int Stock, IReadOnlyList<StockMovementDto> Items,
+    int Page, int PageSize, int Total);
+
 /// Reserva atomica e idempotente: UPDATE ... SET Stock = Stock - n WHERE Stock >= n, todos los items en una transaccion.
 /// Cada cambio de stock confirmado avisa al catalogo (ICatalogChangeNotifier) para que su cache no muestre stock viejo.
 /// El aviso es opcional: sin el (tests de este servicio) el stock se maneja igual.
@@ -77,7 +121,7 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
                     return await db.Reservations.AnyAsync(r => r.OrderId == orderId, ct) ? ReserveResult.AlreadyReserved : ReserveResult.InsufficientStock;
                 }
                 db.Reservations.Add(new StockReservation { OrderId = orderId, ProductId = i.ProductId, Quantity = i.Quantity });
-                db.Movements.Add(new StockMovement { ProductId = i.ProductId, Delta = -i.Quantity, Reason = "Venta", OrderId = orderId });
+                db.Movements.Add(StockMovement.By(StockActor.Pedidos, i.ProductId, -i.Quantity, "Venta", orderId));
             }
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
@@ -118,6 +162,7 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
     public async Task ReleaseAsync(Guid orderId, string reason, CancellationToken ct)
     {
         var includeConfirmed = reason == "Cancelacion";
+        var actor = StockActor.Pedidos;
         var released = await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH released AS (
                 UPDATE catalogo."StockReservation" SET "Status" = 'Liberada'
@@ -127,16 +172,17 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
                 UPDATE catalogo."Product" p SET "Stock" = p."Stock" + r."Quantity"
                 FROM released r WHERE p."Id" = r."ProductId"
                 RETURNING p."Id")
-            INSERT INTO catalogo."StockMovement" ("ProductId", "Delta", "Reason", "OrderId")
-            SELECT "ProductId", "Quantity", {reason}, {orderId} FROM released
+            INSERT INTO catalogo."StockMovement" ("ProductId", "Delta", "Reason", "OrderId", "ActorType", "ActorName")
+            SELECT "ProductId", "Quantity", {reason}, {orderId}, {actor.Type}, {actor.Name} FROM released
             """, ct);
         if (released > 0) catalog?.CatalogChanged();   // filas = movimientos insertados = productos que recuperaron stock
     }
 
     public const int MaxAdjustDelta = 100_000;
 
-    /// Ajuste manual del admin: UPDATE atomico (nunca deja stock negativo) + StockMovement 'Ajuste' en la misma transaccion.
-    public async Task<AdjustResult> AdjustAsync(int productId, int delta, CancellationToken ct)
+    /// Ajuste manual del admin: UPDATE atomico (nunca deja stock negativo) + StockMovement 'Ajuste' en la misma transaccion,
+    /// firmado por el admin que lo hizo.
+    public async Task<AdjustResult> AdjustAsync(int productId, int delta, StockActor admin, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var updated = await db.Database.SqlQuery<int>(
@@ -147,11 +193,64 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
             var exists = (await db.Database.SqlQuery<int>($"""SELECT 1 AS "Value" FROM catalogo."Product" WHERE "Id" = {productId}""").ToListAsync(ct)).Count > 0;
             return new AdjustResult(exists ? AdjustOutcome.WouldBeNegative : AdjustOutcome.NotFound);
         }
-        db.Movements.Add(new StockMovement { ProductId = productId, Delta = delta, Reason = "Ajuste" });
+        db.Movements.Add(StockMovement.By(admin, productId, delta, "Ajuste"));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         catalog?.CatalogChanged();
         return new AdjustResult(AdjustOutcome.Adjusted, updated[0]);
+    }
+
+    /// Historial de stock de un producto (activo o no), del movimiento mas nuevo al mas viejo. null si el producto no existe.
+    /// El stock despues de cada movimiento se calcula hacia atras desde el stock actual: stock actual menos lo que sumaron los
+    /// movimientos posteriores. Todo sale de una sola consulta, asi stock y movimientos son de la misma foto de la base.
+    public async Task<StockHistoryDto?> HistoryAsync(int productId, int page, int pageSize, CancellationToken ct)
+    {
+        var product = await db.Database.SqlQuery<ProductStockRow>(
+            $"""SELECT "Name", "Stock" FROM catalogo."Product" WHERE "Id" = {productId}""").FirstOrDefaultAsync(ct);
+        if (product is null) return null;
+
+        var skip = (page - 1) * pageSize;
+        var rows = await db.Database.SqlQuery<HistoryRow>($"""
+            WITH h AS (
+                SELECT m."Id", m."ProductId", m."Delta", m."Reason", m."OrderId", m."ActorType", m."ActorId", m."ActorName", m."CreatedAt",
+                       COUNT(*) OVER () AS "Total",
+                       COALESCE(SUM(m."Delta") OVER (ORDER BY m."Id" DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS "Later"
+                FROM catalogo."StockMovement" m
+                WHERE m."ProductId" = {productId})
+            SELECT h."Id", h."Delta", h."Reason", h."OrderId", h."ActorType", h."ActorId", h."ActorName", h."CreatedAt",
+                   h."Total"::int AS "Total", (p."Stock" - h."Later")::int AS "StockAfter"
+            FROM h JOIN catalogo."Product" p ON p."Id" = h."ProductId"
+            ORDER BY h."Id" DESC
+            OFFSET {skip} LIMIT {pageSize}
+            """).ToListAsync(ct);
+
+        // Sin filas en esta pagina no hay de donde leer el total: se cuenta aparte (pagina vacia o producto sin movimientos).
+        var total = rows.Count > 0
+            ? rows[0].Total
+            : await db.Movements.CountAsync(m => m.ProductId == productId, ct);
+        var items = rows.Select(r => new StockMovementDto(r.Id, r.Delta, r.Reason, r.OrderId, r.ActorType, r.ActorId, r.ActorName,
+            r.StockAfter, r.CreatedAt)).ToList();
+        return new StockHistoryDto(productId, product.Name, product.Stock, items, page, pageSize, total);
+    }
+
+    private sealed class ProductStockRow
+    {
+        public string Name { get; set; } = "";
+        public int Stock { get; set; }
+    }
+
+    private sealed class HistoryRow
+    {
+        public long Id { get; set; }
+        public int Delta { get; set; }
+        public string Reason { get; set; } = "";
+        public Guid? OrderId { get; set; }
+        public string ActorType { get; set; } = "";
+        public string? ActorId { get; set; }
+        public string ActorName { get; set; } = "";
+        public DateTimeOffset CreatedAt { get; set; }
+        public int Total { get; set; }
+        public int StockAfter { get; set; }
     }
 }
 
@@ -220,15 +319,18 @@ public static class InventarioModule
         return app;
     }
 
-    /// PATCH /api/v1/admin/products/{id}/stock: solo rol admin.
+    public const int DefaultHistoryPageSize = 20;
+    public const int MaxHistoryPageSize = 100;
+
+    /// PATCH /api/v1/admin/products/{id}/stock y GET .../stock/history: solo rol admin.
     public static IEndpointRouteBuilder MapInventarioAdminEndpoints(this IEndpointRouteBuilder v1)
     {
-        v1.MapPatch("/admin/products/{id:int}/stock", async (int id, StockAdjustRequest r, StockService s, CancellationToken ct) =>
+        v1.MapPatch("/admin/products/{id:int}/stock", async (int id, StockAdjustRequest r, StockService s, HttpContext http, CancellationToken ct) =>
         {
             if (r.Delta == 0 || Math.Abs(r.Delta) > StockService.MaxAdjustDelta)
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                     { ["delta"] = [$"El ajuste debe ser distinto de 0 y de hasta {StockService.MaxAdjustDelta} unidades."] });
-            var res = await s.AdjustAsync(id, r.Delta, ct);
+            var res = await s.AdjustAsync(id, r.Delta, StockActor.Admin(http.User), ct);
             return res.Outcome switch
             {
                 AdjustOutcome.Adjusted => Results.Ok(new StockAdjustedDto(id, res.Stock)),
@@ -237,11 +339,24 @@ public static class InventarioModule
             };
         }).RequireAuthorization(Policies.Admin).WithTags("Admin - Productos")
           .WithSummary("Ajustar el stock de un producto")
-          .WithDescription("Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste'. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).")
+          .WithDescription("Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste' con el admin que lo hizo. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).")
           .Produces<StockAdjustedDto>(StatusCodes.Status200OK)
           .ProducesValidationProblem()
           .ProducesProblem(StatusCodes.Status404NotFound)
           .ProducesProblem(StatusCodes.Status409Conflict);
+
+        v1.MapGet("/admin/products/{id:int}/stock/history", async (int id, StockService s, CancellationToken ct,
+            int page = 1, int pageSize = DefaultHistoryPageSize) =>
+        {
+            var (p, size) = Paging.Normalize(page, pageSize, DefaultHistoryPageSize, MaxHistoryPageSize);
+            return await s.HistoryAsync(id, p, size, ct) is { } history
+                ? Results.Ok(history)
+                : Results.Problem(statusCode: 404, title: "Producto no encontrado", detail: $"No existe el producto {id}.");
+        }).RequireAuthorization(Policies.Admin).WithTags("Admin - Productos")
+          .WithSummary("Historial de stock de un producto")
+          .WithDescription("Movimientos de stock del producto, del más nuevo al más viejo: cantidad (+ entra, − sale), motivo (`Inicial`, `Ajuste`, `Venta`, `Liberacion` o `Cancelacion`), pedido, quién lo hizo (`Admin` con su usuario o `Sistema`) y el stock que quedó después. Incluye el stock actual. `pageSize` admite hasta 100.")
+          .Produces<StockHistoryDto>(StatusCodes.Status200OK)
+          .ProducesProblem(StatusCodes.Status404NotFound);
         return v1;
     }
 }

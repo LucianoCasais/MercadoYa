@@ -28,15 +28,25 @@ CREATE TABLE catalogo."Product" (
 CREATE INDEX ix_product_name_lower ON catalogo."Product" (lower("Name"));
 CREATE INDEX ix_product_category   ON catalogo."Product" ("CategoryId") WHERE "Active";
 
+-- Historial de stock. Quien hizo cada movimiento:
+--   Admin    alta de un producto (Inicial) y ajuste manual (Ajuste), con su usuario de Keycloak (ActorId = claim sub) y su nombre.
+--   Sistema  reservas, liberaciones y cancelaciones de pedidos (llegan por los endpoints internos) y el stock del seed.
+--            Llevan el OrderId: quien cancelo un pedido queda en pedidos."OrderStatusHistory".
 CREATE TABLE catalogo."StockMovement" (
   "Id"        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   "ProductId" integer NOT NULL REFERENCES catalogo."Product"("Id"),
   "Delta"     integer NOT NULL CHECK ("Delta" <> 0),
   "Reason"    varchar(20) NOT NULL CHECK ("Reason" IN ('Inicial','Ajuste','Venta','Liberacion','Cancelacion')),
   "OrderId"   uuid,
-  "CreatedAt" timestamptz NOT NULL DEFAULT now()
+  "ActorType" varchar(10) NOT NULL CHECK ("ActorType" IN ('Admin','Sistema')),
+  "ActorId"   varchar(64),                               -- claim sub de Keycloak; solo para Admin
+  "ActorName" varchar(150) NOT NULL,
+  "CreatedAt" timestamptz NOT NULL DEFAULT now(),
+  CHECK (("ActorType" = 'Admin') = ("ActorId" IS NOT NULL)),
+  CHECK ("Reason" <> 'Ajuste' OR "ActorType" = 'Admin')  -- el ajuste manual siempre lo hace un admin
 );
-CREATE INDEX ix_stockmovement_product ON catalogo."StockMovement" ("ProductId", "CreatedAt" DESC);
+-- Historial de un producto, del movimiento mas nuevo al mas viejo (GET /api/v1/admin/products/{id}/stock/history).
+CREATE INDEX ix_stockmovement_product ON catalogo."StockMovement" ("ProductId", "Id" DESC);
 
 -- Status: Reservada (stock descontado, pedido en curso) -> Confirmada (cobro aprobado: vendida) o Liberada (stock devuelto).
 -- Una Confirmada solo vuelve a Liberada si el admin cancela el pedido.

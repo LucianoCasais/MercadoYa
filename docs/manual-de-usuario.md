@@ -150,8 +150,23 @@ La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inac
 | **Buscar** | Escribir en "Buscar por nombre" | Filtra la lista |
 | **Editar** | Botón **Editar** | Abre el formulario con los datos actuales |
 | **Ajustar stock** | Botón **Ajustar stock** → ingresar un número (por ejemplo `10` o `-2`) → **Aplicar** | Suma o resta unidades. Muestra "Quedará en N" antes de aplicar. No permite dejar el stock en negativo |
+| **Ver el historial de stock** | Botón **Historial** (o "Ver historial" al editar el producto) | Lista cada movimiento, del más nuevo al más viejo: fecha, motivo, cantidad, el stock que quedó, quién lo hizo y el pedido que lo originó |
 | **Dar de baja** | Botón **Dar de baja** y confirmar | El producto deja de verse en la tienda ("quedó inactivo"). Los pedidos ya hechos no cambian |
 | **Reactivar** | Botón **Reactivar** en un producto inactivo | Vuelve a estar a la venta |
+
+![Historial de stock de un producto](img/manual/07a-admin-historial-stock.png)
+
+**Cómo leer el historial de stock.** Cada fila es un cambio de stock:
+
+| Motivo | Cuándo aparece | Quién figura |
+|---|---|---|
+| Stock inicial | Al dar de alta el producto | El admin que lo creó (o "Datos de prueba" en los productos de ejemplo) |
+| Ajuste manual | Cada **Ajustar stock** | El admin que lo hizo |
+| Venta | Un cliente compró: el stock se descuenta al reservarlo | "Procesamiento de pedidos" (sistema), con el número de pedido |
+| Devolución (pedido rechazado o vencido) | El pago falló, un servicio no respondió o el pedido venció | "Procesamiento de pedidos", con el número de pedido |
+| Devolución (pedido cancelado) | Un admin canceló el pedido | "Procesamiento de pedidos", con el número de pedido. Quién lo canceló se ve en el historial del pedido (sección 4.3) |
+
+"Stock después" es el stock que quedó con ese movimiento; el de la primera fila coincide con el stock actual.
 
 ### 4.2 Crear o editar un producto
 

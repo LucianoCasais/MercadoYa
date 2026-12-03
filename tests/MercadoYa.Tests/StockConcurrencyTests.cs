@@ -20,7 +20,7 @@ public sealed class StockConcurrencyTests(PostgresFixture pg)
     private async Task<AdjustOutcome> AdjustAsync(int productId, int delta)
     {
         await using var db = pg.NewContext();
-        return (await new StockService(db).AdjustAsync(productId, delta, Ct)).Outcome;
+        return (await new StockService(db).AdjustAsync(productId, delta, new StockActor(StockActorTypes.Admin, "admin-test", "Admin de prueba"), Ct)).Outcome;
     }
 
     /// Lanza todas las tareas en hilos distintos y las libera juntas para que compitan de verdad.

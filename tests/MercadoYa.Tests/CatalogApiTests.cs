@@ -127,6 +127,19 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
     }
 
     [Fact]
+    public async Task El_stock_inicial_del_alta_queda_a_nombre_del_admin_del_token()
+    {
+        var admin = _api.Client(_api.RawToken("web", ["admin"], sub: "sub-alta"));
+
+        var r = await admin.PostAsJsonAsync("/api/v1/admin/products",
+            new { name = $"Alta firmada {_tag}", description = "", priceCents = 5000, categoryId = await CategoryIdAsync(), imageUrl = (string?)null, initialStock = 4 });
+        var created = await r.Content.ReadFromJsonAsync<AdminProductDto>();
+
+        // El token de prueba no trae nombre: queda "Admin". El usuario (sub) es el que identifica al admin.
+        Assert.Equal(("Inicial", "Admin", (string?)"sub-alta", "Admin"), Assert.Single(await pg.ActorsOfAsync(created!.Id)));
+    }
+
+    [Fact]
     public async Task El_alta_acepta_una_imagen_servida_por_la_web_y_la_devuelve_en_el_catalogo()
     {
         var r = await Admin.PostAsJsonAsync("/api/v1/admin/products",

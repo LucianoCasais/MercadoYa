@@ -1,0 +1,13 @@
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; h1 { margin: 0; } }
+.sub { margin: 0 0 14px; color: var(--muted); b { color: inherit; } }
+.tw { overflow-x: auto; padding: 0; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+.num { text-align: right; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.in { color: var(--ok); font-weight: 700; }
+.out { color: var(--no); font-weight: 700; }
+.who { font-size: .85rem; white-space: nowrap; }
+.skel { height: 320px; background: linear-gradient(90deg, var(--ph), var(--card), var(--ph)); }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }

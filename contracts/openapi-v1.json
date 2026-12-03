@@ -465,6 +465,43 @@
         },
         "type": "object"
       },
+      "StockHistoryDto": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StockMovementDto"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "productId": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "productName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "stock": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "StockItem": {
         "additionalProperties": false,
         "properties": {
@@ -473,6 +510,49 @@
             "type": "integer"
           },
           "quantity": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "StockMovementDto": {
+        "additionalProperties": false,
+        "properties": {
+          "actorId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delta": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "orderId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "stockAfter": {
             "format": "int32",
             "type": "integer"
           }
@@ -855,7 +935,7 @@
         ]
       },
       "post": {
-        "description": "Crea el producto activo y registra su stock inicial como movimiento 'Inicial', en una sola transacción. Responde 201 con el header `Location`.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Crea el producto activo y registra su stock inicial como movimiento 'Inicial' a nombre del admin, en una sola transacción. Responde 201 con el header `Location`.\n\n**Acceso:** solo el rol `admin`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1085,7 +1165,7 @@
     },
     "/api/v1/admin/products/{id}/stock": {
       "patch": {
-        "description": "Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste'. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste' con el admin que lo hizo. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",
@@ -1161,6 +1241,77 @@
           }
         ],
         "summary": "Ajustar el stock de un producto",
+        "tags": [
+          "Admin - Productos"
+        ]
+      }
+    },
+    "/api/v1/admin/products/{id}/stock/history": {
+      "get": {
+        "description": "Movimientos de stock del producto, del más nuevo al más viejo: cantidad (+ entra, − sale), motivo (`Inicial`, `Ajuste`, `Venta`, `Liberacion` o `Cancelacion`), pedido, quién lo hizo (`Admin` con su usuario o `Sistema`) y el stock que quedó después. Incluye el stock actual. `pageSize` admite hasta 100.\n\n**Acceso:** solo el rol `admin`.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockHistoryDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."
+          },
+          "403": {
+            "description": "El token es válido pero su rol no tiene permiso para esta operación."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Historial de stock de un producto",
         "tags": [
           "Admin - Productos"
         ]

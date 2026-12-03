@@ -46,6 +46,14 @@ public sealed class PostgresFixture : IAsyncLifetime
             .Select(m => (m.Delta, m.Reason, m.OrderId)).ToList();
     }
 
+    /// Quien hizo cada movimiento del producto, en orden: (motivo, tipo de actor, id, nombre).
+    public async Task<List<(string Reason, string ActorType, string? ActorId, string ActorName)>> ActorsOfAsync(int productId)
+    {
+        await using var db = NewContext();
+        return (await db.Movements.AsNoTracking().Where(m => m.ProductId == productId).OrderBy(m => m.Id).ToListAsync())
+            .Select(m => (m.Reason, m.ActorType, m.ActorId, m.ActorName)).ToList();
+    }
+
     public async Task<List<StockReservation>> ReservationsOfAsync(Guid orderId)
     {
         await using var db = NewContext();

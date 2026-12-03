@@ -176,5 +176,6 @@ JOIN catalogo."Category" t ON t."Name" = v.top  AND t."ParentId" IS NULL
 JOIN catalogo."Category" s ON s."Name" = v.sub  AND s."ParentId" = t."Id"
 JOIN catalogo."Category" l ON l."Name" = v.leaf AND l."ParentId" = s."Id";
 
-INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason")
-SELECT "Id","Stock",'Inicial' FROM catalogo."Product";
+-- Stock con el que nace cada producto de prueba: primer movimiento de su historial, hecho por el sistema.
+INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason","ActorType","ActorName")
+SELECT "Id","Stock",'Inicial','Sistema','Datos de prueba (seed)' FROM catalogo."Product";

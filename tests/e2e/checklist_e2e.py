@@ -194,7 +194,11 @@ count_sql = f'SELECT count(*) FROM catalogo."StockMovement" WHERE "ProductId"={P
 movs_before = int(psql(count_sql))
 s, adj, _, _ = call("PATCH", f"/api/v1/admin/products/{P_NORMAL}/stock", "admin", {"delta": 5})
 movs_after = int(psql(count_sql))
-check("8", "Ajuste de stock +5: cambia el stock y queda un movimiento 'Ajuste'", s == 200 and adj["stock"] == before + 5 and movs_after == movs_before + 1, f"{before} -> {adj['stock']}, movimientos {movs_before} -> {movs_after}")
+# El historial muestra el ajuste primero, firmado por el admin (con su usuario de Keycloak) y con el stock que quedo.
+hs, hist, _, _ = call("GET", f"/api/v1/admin/products/{P_NORMAL}/stock/history?pageSize=1", "admin")
+last = ((hist or {}).get("items") or [{}])[0] if hs == 200 else {}
+signed = (last.get("reason"), last.get("delta"), last.get("stockAfter"), last.get("actorType")) == ("Ajuste", 5, adj.get("stock"), "Admin") and bool(last.get("actorId"))
+check("8", "Ajuste de stock +5: cambia el stock, queda un movimiento 'Ajuste' y el historial lo muestra firmado por el admin", s == 200 and adj["stock"] == before + 5 and movs_after == movs_before + 1 and signed, f"{before} -> {adj['stock']}, movimientos {movs_before} -> {movs_after}, historial: {last.get('reason')} {last.get('delta')} por {last.get('actorName')} ({last.get('actorType')})" if last else f"historial {hs}")
 
 # ---------------------------------------------------------------- 9. entregar y cancelar
 o1 = wait_final(buy([(P_NORMAL, 1)])[1]["id"]); o2 = wait_final(buy([(P_NORMAL, 2)])[1]["id"])

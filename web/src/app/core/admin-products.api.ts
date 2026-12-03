@@ -41,6 +41,34 @@ export interface Category {
   parentId: number | null;
 }
 
+/** Motivos de un movimiento de stock (los mismos que el CHECK de StockMovement en la base). */
+export type StockReason = 'Inicial' | 'Ajuste' | 'Venta' | 'Liberacion' | 'Cancelacion';
+
+/** Un movimiento del historial de stock. stockAfter es el stock que quedo despues del movimiento. */
+export interface StockMovement {
+  id: number;
+  delta: number;
+  reason: StockReason;
+  orderId: string | null;
+  /** Admin (con su usuario de Keycloak en actorId) o Sistema (pedidos y datos de prueba). */
+  actorType: 'Admin' | 'Sistema';
+  actorId: string | null;
+  actorName: string;
+  stockAfter: number;
+  createdAt: string;
+}
+
+/** GET /admin/products/{id}/stock/history: el producto, su stock actual y una pagina de movimientos (los mas nuevos primero). */
+export interface StockHistory {
+  productId: number;
+  productName: string;
+  stock: number;
+  items: StockMovement[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 /** Categoria con su ruta completa ("Almacén › Yerba y Café › Yerba mate") para mostrar y elegir en el formulario. */
 export interface CategoryOption {
   id: number;
@@ -94,6 +122,11 @@ export class AdminProductsApi {
   /** Delta positivo = ingreso, negativo = baja. Devuelve el stock resultante. */
   adjustStock(id: number, delta: number): Observable<{ productId: number; stock: number }> {
     return this.http.patch<{ productId: number; stock: number }>(`${this.base}/${id}/stock`, { delta });
+  }
+
+  /** Historial de stock del producto, del movimiento mas nuevo al mas viejo. */
+  stockHistory(id: number, page: number, pageSize = 20): Observable<StockHistory> {
+    return this.http.get<StockHistory>(`${this.base}/${id}/stock/history`, { params: { page: String(page), pageSize: String(pageSize) } });
   }
 
   categories(): Observable<CategoryOption[]> {

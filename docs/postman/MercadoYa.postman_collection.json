@@ -1157,6 +1157,47 @@
           }
         },
         {
+          "name": "Historial de stock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "const h = pm.response.json();",
+                  "pm.test(\"Stock actual 15\", () => pm.expect(h.stock).to.eql(15));",
+                  "pm.test(\"El más nuevo es el ajuste +5 del admin\", () => {",
+                  "  pm.expect(h.items[0]).to.include({ reason: \"Ajuste\", delta: 5, stockAfter: 15, actorType: \"Admin\" });",
+                  "  pm.expect(h.items[0].actorId).to.be.a(\"string\");",
+                  "});",
+                  "pm.test(\"El primero es el stock inicial del alta\", () => pm.expect(h.items[h.items.length - 1]).to.include({ reason: \"Inicial\", actorType: \"Admin\" }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/products/{{newProductId}}/stock/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "products",
+                "{{newProductId}}",
+                "stock",
+                "history"
+              ]
+            },
+            "description": "Movimientos de stock del producto, del más nuevo al más viejo, con quién hizo cada uno y el stock que quedó. El último es el ajuste +5 del admin."
+          }
+        },
+        {
           "name": "Dar de baja",
           "event": [
             {

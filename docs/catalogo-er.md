@@ -19,7 +19,7 @@
 |---|---|---|
 | `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` |
 | `Product` | Catálogo | Productos a la venta: precio en centavos, stock actual y baja lógica |
-| `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría |
+| `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría: cantidad, motivo, pedido y quién lo hizo (`ActorType`, `ActorId`, `ActorName`) |
 | `StockReservation` | Inventario | Stock descontado para un pedido. `Status`: `Reservada` (pedido en curso), `Confirmada` (cobro aprobado: stock vendido) o `Liberada` (el stock volvió) |
 
 Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `DbContext` (`CatalogoDbContext` e `InventarioDbContext`). Pedidos nunca consulta estas tablas: pide el stock por la API interna (`/internal/v1/stock/**`) y guarda en sus líneas el nombre y el precio congelados.
@@ -57,13 +57,28 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 - **Caché:** cada cambio de stock confirmado invalida la caché del catálogo (`ICatalogChangeNotifier`), así la tienda no muestra stock viejo. La caché vence igual a los 60 s, como red de seguridad.
 - **`Cancelacion`:** el endpoint interno de liberación acepta el parámetro opcional `reason` (`Liberacion`, por defecto, o `Cancelacion`; cualquier otro valor da 400). El admin cancela con `Cancelacion` y la compensación de la SAGA usa `Liberacion`, así que el historial distingue un rechazo de una cancelación. Los movimientos anteriores a esta corrección quedaron con `Liberacion`.
 
+### 4.1 Historial de stock: quién hizo cada movimiento
+
+Cada `StockMovement` guarda quién lo hizo:
+
+| Movimiento | `ActorType` | `ActorId` | `ActorName` |
+|---|---|---|---|
+| `Inicial` del alta de un producto y `Ajuste` | `Admin` | Su usuario de Keycloak (claim `sub`, que no cambia aunque cambie el nombre) | Su nombre, del token (`name`, o nombre y apellido, o el usuario) |
+| `Venta`, `Liberacion` y `Cancelacion` | `Sistema` | — | `Procesamiento de pedidos` |
+| `Inicial` del seed | `Sistema` | — | `Datos de prueba (seed)` |
+
+- **Los movimientos de un pedido los firma el sistema** porque llegan por los endpoints internos, con el token del worker, aunque la cancelación la haya pedido un admin. Llevan el `OrderId`, y quién canceló el pedido queda en su historial de estados (`pedidos."OrderStatusHistory"`).
+- **La base lo garantiza:** `ActorId` existe si y solo si el actor es un admin, y un `Ajuste` solo lo puede hacer un admin (`CHECK`).
+- **Endpoint:** `GET /api/v1/admin/products/{id}/stock/history?page=&pageSize=` (rol admin). Devuelve el producto, su stock actual y los movimientos del más nuevo al más viejo, con el **stock que quedó después** de cada uno. Ese stock se calcula hacia atrás desde el stock actual, así las filas más nuevas siempre coinciden con el stock real aunque alguien lo haya cambiado por fuera de la API.
+- **Panel:** botón **Historial** en Admin · Productos (y "Ver historial" al editar un producto), en `/admin/productos/{id}/historial`.
+
 ## 5. Índices
 
 | Índice | Para qué |
 |---|---|
 | `ix_product_name_lower` (`lower(Name)`) | Se creó para buscar por nombre sin distinguir mayúsculas. Hoy no lo usa ninguna consulta (ver el párrafo de abajo) |
 | `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos, que son los que lista la tienda por categoría |
-| `ix_stockmovement_product` (`ProductId, CreatedAt DESC`) | Historial de un producto, del más nuevo al más viejo |
+| `ix_stockmovement_product` (`ProductId, Id DESC`) | Historial de stock de un producto, del más nuevo al más viejo (sección 4.1) |
 | `ix_category_parent` (`ParentId`) | Hijas de una categoría |
 | `ux_category_parent_name` | La unicidad de la sección 3 |
 
@@ -73,8 +88,8 @@ La búsqueda de la tienda es por "contiene" y desde el 26/11 ignora tildes: `tra
 
 ```sql
 -- Historial de stock de un producto
-SELECT "CreatedAt", "Delta", "Reason", "OrderId"
-FROM catalogo."StockMovement" WHERE "ProductId" = 1 ORDER BY "CreatedAt" DESC;
+SELECT "CreatedAt", "Delta", "Reason", "OrderId", "ActorType", "ActorName"
+FROM catalogo."StockMovement" WHERE "ProductId" = 1 ORDER BY "Id" DESC;
 
 -- Reservas de un pedido y si se devolvieron
 SELECT "ProductId", "Quantity", "Status" FROM catalogo."StockReservation" WHERE "OrderId" = '<id del pedido>';
