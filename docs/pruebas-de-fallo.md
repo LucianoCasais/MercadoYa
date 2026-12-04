@@ -19,7 +19,11 @@ El comportamiento esperado de cada escenario está en [secuencia-checkout-saga.m
 | Compensación que nunca funciona | `OrderSagaRabbitTests.Si_la_compensacion_nunca_funciona_...` | Reintentos hasta `x-delivery-limit` y después `orders.dead` |
 | RabbitMQ caído al crear el pedido | `OrderSagaRabbitTests.Con_RabbitMQ_caido_...` y `CheckoutAsyncTests` | El publisher falla enseguida (sin colgar la request); el checkout responde 503 y deja el pedido Rechazado (BrokerNoDisponible) |
 | Reserva confirmada tras el cobro | `OrderSagaProcessorTests.Despues_de_confirmar_...`, `..._Inventario_no_responde_al_confirmar_...` y `LastStockSagaTests.Un_pedido_confirmado_deja_su_reserva_Confirmada_...` | La reserva pasa a `Confirmada` después de confirmar el pedido; si Inventario falla, el mensaje se reentrega y repite solo esa confirmación, sin reservar ni cobrar de nuevo |
-| Historial de estados | `OrderHistoryStoreTests`, `OrderStateMachineTests`, `CheckoutServiceTests` | Cada cambio deja su fila con quién y por qué; dos workers a la vez dejan una sola; las restricciones de la tabla rechazan filas incoherentes |
+| Historial de estados | `OrderHistoryStoreTests`, `OrderStateMachineTests`, `CheckoutServiceTests` | Cada cambio deja su fila con quién (nombre e id) y por qué (rechazo o motivo de la cancelación); dos workers de la SAGA a la vez sobre un pedido Pendiente dejan una sola fila (la del que gana el `UPDATE ... WHERE Status = 'Pendiente'`); las restricciones de la tabla rechazan filas incoherentes |
+| Dos admins sobre el mismo pedido | `AdminOrderServiceTests.Entregar_y_cancelar_a_la_vez_...`, `..._Dos_cancelaciones_a_la_vez_...` y `OrderHistoryStoreTests.Dos_admins_a_la_vez_...` | Con la fila bloqueada, gana uno y el otro recibe 409; el cobro se devuelve y el stock se libera una sola vez y queda una sola fila del admin (el de `OrderHistoryStoreTests` corre sobre PostgreSQL real). Esto es lo que garantiza el bloqueo; la SAGA tiene su propio mecanismo (fila anterior) |
+| Cancelar con motivo | `AdminOrderServiceTests` (motivo ausente, corto o largo), `OrderHistoryStoreTests` (`CHECK` de la tabla) | Cancelar sin motivo se rechaza en la API (400) y en la base; el motivo y el id del admin quedan en el historial |
+| Devolución del cobro al rechazar | `OrderSagaProcessorTests.Pagos_caido_...` y `Si_pierde_la_carrera_despues_de_cobrar_...` | `PagoNoDisponible` libera el stock y pide la devolución; si un worker cobra un pedido ya rechazado, devuelve su cobro; si Pagos no responde se reintenta con el stock ya liberado |
+| Misma clave con otro carrito | `CheckoutServiceTests.Misma_clave_con_otro_carrito_...` | Responde 409 sin crear ni devolver ningún pedido, también cuando la otra request gana la carrera |
 | Stock o Payments lentos o caídos | `ResilienceTests`, `OrderSagaProcessorTests` | Reintentos, circuit breaker y mapeo a `StockNoDisponible` / `PagoNoDisponible` |
 
 Los tests con `Category=Integracion` usan contenedores descartables (PostgreSQL y RabbitMQ con Testcontainers), así que necesitan Docker.
@@ -56,6 +60,8 @@ Después de cada prueba, dejar el sistema sano antes de la siguiente (`docker co
 4. Repetir con 5 o más pedidos seguidos: en los logs aparece el circuit breaker abierto (`BrokenCircuitException`; cuando pasan los 30 s el circuito pasa a semiabierto y prueba una llamada real) y los pedidos siguientes se rechazan al instante, sin esperar los timeouts.
 5. `docker compose start payments`
 6. **Esperado:** pasados unos 30 s (el breaker prueba de nuevo) los pedidos vuelven a confirmarse.
+
+**Efecto de la devolución al rechazar.** Al rechazar por `PagoNoDisponible` la SAGA libera el stock y además pide la devolución del cobro (por si el cobro se aplicó y la respuesta no llegó), pero con `payments` apagado esa devolución también falla. Por eso, además del resultado de arriba, el mensaje se reentrega (cada ~10 s) y, si `payments` sigue caído tras las 5 entregas, termina en `orders.dead` (a la vista, sección 4). El pedido y el stock ya están bien; lo único pendiente es confirmar que no quedó un cobro sin devolver. Si `payments` vuelve antes de agotar las entregas, la devolución responde que no había nada cobrado y el mensaje se confirma.
 
 ### 2.3 Worker caído
 
@@ -152,11 +158,33 @@ No rompe nada: comprueba que la venta deja su marca en el stock y que el panel m
    'SELECT left("OrderId"::text,8) AS pedido, "ProductId", "Quantity", "Status" FROM catalogo."StockReservation" ORDER BY "CreatedAt" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
    ```
 3. En el panel de administración, abrir el pedido con **Ver detalle**: el historial muestra "Alta del pedido (Pendiente)" a nombre del cliente y "Pendiente → Confirmado" a nombre de `Sistema: SAGA (worker)`.
-4. Cancelar el pedido desde el panel y volver a abrir el detalle: aparece "Confirmado → Cancelado" a nombre de `Admin:` con tu nombre.
+4. Cancelar el pedido desde el panel (el formulario pide el motivo; el botón no se habilita hasta escribir al menos 3 caracteres) y volver a abrir el detalle: aparece "Confirmado → Cancelado" a nombre de `Admin:` con tu nombre y el motivo que escribiste.
 5. **Esperado:** la reserva pasó a `Liberada` (repetir la consulta del paso 2), el stock del producto volvió a su valor anterior y, en la base, el historial tiene tres filas del pedido:
    ```powershell
-   'SELECT left("OrderId"::text,8) AS pedido, "FromStatus", "ToStatus", "Reason", "ActorType", "ActorName" FROM pedidos."OrderStatusHistory" ORDER BY "Id" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   'SELECT left("OrderId"::text,8) AS pedido, "FromStatus", "ToStatus", "Reason", "ActorType", "ActorName", "ActorId", "Note" FROM pedidos."OrderStatusHistory" ORDER BY "Id" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
    ```
+
+### 2.11 Dos admins sobre el mismo pedido
+
+No rompe nada. Con dos pestañas no se logra la simultaneidad exacta (eso lo prueba el test sobre PostgreSQL), pero se ve lo que ve el segundo admin.
+
+1. Comprar un producto y esperar a que el pedido quede `Confirmado`.
+2. Abrir el panel de administración en dos pestañas del navegador, en **Pedidos**, con ese pedido visible en las dos.
+3. En la pestaña A, **Cancelar** con un motivo y confirmar.
+4. En la pestaña B (sin recargar), **Cancelar** con otro motivo y confirmar.
+5. **Esperado:** la pestaña B muestra un aviso de transición no permitida (409: el pedido ya está `Cancelado`), recarga la lista y el pedido figura `Cancelado`. El cobro se devolvió una sola vez (en la base `payments`, un solo registro `Reembolsado`) y el historial tiene una sola fila de `Admin`, con el motivo de la pestaña A.
+
+### 2.12 Misma clave de idempotencia con otro carrito
+
+Dos formas, a elegir:
+
+- **Con Postman** (carpeta **3. Cliente** de la colección, con el token del cliente): `Crear pedido` (**Esperado:** 202), `Repetir el mismo pedido (idempotencia)` (**Esperado:** 200 con el mismo `id`) y `Misma clave con otro carrito (409)` (**Esperado:** 409 «Clave de idempotencia reutilizada»).
+- **Con el script** `python tests/e2e/prueba_idempotencia.py`: hace el mismo recorrido, cuenta los pedidos en la base antes y después de cada paso y sale con código 1 si algo no coincide.
+
+En ambos casos, después del 409 no debe aparecer ningún pedido nuevo en `pedidos."Order"`:
+```powershell
+'SELECT left("Id"::text,8) AS pedido, "Status", "CreatedAt" FROM pedidos."Order" ORDER BY "CreatedAt" DESC LIMIT 4;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+```
 
 ## 3. Registro de resultados
 
@@ -174,6 +202,10 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.8 Pedido sin mensaje | `PendingOrderSweeperTests`, `OrderSagaStoreTests` (reclamo con `SKIP LOCKED`) | OK | 02/12 | Resultado según lo esperado: con la cola purgada, al encender el worker el barredor volvió a publicar el pedido (`se volvio a publicar`, ~2 s después de arrancar) y la SAGA lo confirmó 2 s más tarde. Lo republicó una sola réplica |
 | 2.9 Pedido que vence | `OrderSagaProcessorTests` (vencimiento, compensación y carrera con otro worker) | OK | 02/12 | Resultado según lo esperado: el pedido quedó `Rechazado` por `Vencido`, el registro de Pagos quedó `Anulado` y el stock no cambió |
 | 2.10 Reserva confirmada e historial | `OrderSagaProcessorTests`, `LastStockSagaTests`, `OrderHistoryStoreTests` | OK | 02/12 | Resultado según lo esperado: la reserva quedó `Confirmada` al comprar y `Liberada` al cancelar. El historial del pedido tuvo tres filas: el alta a nombre del cliente, `Pendiente → Confirmado` a nombre de `SAGA (worker)` y `Confirmado → Cancelado` a nombre del admin |
+| 2.11 Dos admins sobre el mismo pedido | `AdminOrderServiceTests`, `OrderHistoryStoreTests.Dos_admins_a_la_vez_...` | OK | 03/12 | Resultado según lo esperado: con el pedido abierto en dos pestañas del panel, la segunda cancelación recibió el aviso de transición no permitida (409) y el pedido quedó `Cancelado` |
+| 2.12 Misma clave con otro carrito | `CheckoutServiceTests.Misma_clave_con_otro_carrito_...` | OK | 03/12 | Con Postman: dos `Crear pedido` (202, dos pedidos), `Repetir el mismo pedido` con el mismo carrito (200, dos veces: no se duplicó) y con `quantity` 2 respondió **409** `Clave de idempotencia reutilizada` («Esa clave de idempotencia ya se usó para un pedido con otro contenido…»). En la base solo figuran los dos pedidos de los `Crear pedido`; ninguno posterior al 409 |
+
+La devolución al rechazar por `PagoNoDisponible` (nota de 2.2) se agregó después de la última corrida de 2.2 y queda **pendiente de correr** (se completa en esta tabla con fecha y resultado cuando se haga).
 
 Estado de la cola de errores al cerrar cada corrida: `orders.dead` debe estar en 0 (sección 4).
 

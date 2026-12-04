@@ -531,7 +531,7 @@ public class OrderSagaProcessorTests
     [InlineData(RejectionReason.BrokerNoDisponible, false, false)]
     [InlineData(RejectionReason.StockNoDisponible, false, true)]
     [InlineData(RejectionReason.PagoFallido, false, true)]
-    [InlineData(RejectionReason.PagoNoDisponible, false, true)]
+    [InlineData(RejectionReason.PagoNoDisponible, true, true)]   // el cobro pudo aplicarse aunque la respuesta no llego
     [InlineData(RejectionReason.Vencido, true, true)]
     public async Task La_reentrega_de_un_pedido_rechazado_compensa_solo_lo_que_hace_falta(RejectionReason reason, bool refunded, bool released)
     {
@@ -565,13 +565,107 @@ public class OrderSagaProcessorTests
         var store = new InMemoryStore();
         var order = NewOrder(store);
         var stock = new ExpiringStock(store);
-        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments { Outcome = payment }, new ScriptedRefunds(), NullLogger<OrderSagaProcessor>.Instance);
+        var refunds = new ScriptedRefunds();
+        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments { Outcome = payment }, refunds, NullLogger<OrderSagaProcessor>.Instance);
 
         var result = await saga.HandleAsync(Message(order), CancellationToken.None);
 
         Assert.Equal(MessageDisposition.Ack, result);
         Assert.Equal(RejectionReason.Vencido, order.Reason);   // no lo pisa: sigue vencido
         Assert.Equal(order.Id, Assert.Single(stock.Released));              // sin esto la reserva quedaria colgada de un pedido rechazado
+        // Si este worker llego a cobrar, ese cobro se devuelve: si no, quedaria plata cobrada en un pedido rechazado.
+        Assert.Equal(payment == PaymentOutcome.Approved ? 1 : 0, refunds.Refunds.Count);
+    }
+
+    [Fact]
+    public async Task Si_pierde_la_carrera_despues_de_cobrar_y_el_pedido_quedo_rechazado_se_devuelve_el_cobro_una_vez()
+    {
+        var store = new InMemoryStore();
+        var order = NewOrder(store);
+        var stock = new ExpiringStock(store); var refunds = new ScriptedRefunds();
+        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments(), refunds, NullLogger<OrderSagaProcessor>.Instance);
+
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+
+        Assert.Equal((order.Id, order.TotalCents), Assert.Single(refunds.Refunds));
+        Assert.Single(stock.Released);
+    }
+
+    [Fact]
+    public async Task Si_pierde_la_carrera_despues_de_cobrar_y_Pagos_no_responde_se_reintenta_con_el_stock_ya_liberado()
+    {
+        var store = new InMemoryStore();
+        var order = NewOrder(store);
+        var stock = new ExpiringStock(store); var refunds = new ScriptedRefunds { Outcome = RefundOutcome.Unavailable };
+        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments(), refunds, NullLogger<OrderSagaProcessor>.Instance);
+
+        Assert.Equal(MessageDisposition.Requeue, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Single(stock.Released);
+
+        // La reentrega ve el pedido Vencido: devuelve el cobro cuando Pagos vuelve.
+        refunds.Outcome = RefundOutcome.Refunded;
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(2, refunds.Refunds.Count);   // el primer intento fallido y el que si se hizo
+    }
+
+    [Fact]
+    public async Task Si_pierde_la_carrera_despues_de_cobrar_pero_el_pedido_quedo_Confirmado_no_devuelve_nada()
+    {
+        var store = new InMemoryStore();
+        var order = NewOrder(store);
+        var refunds = new ScriptedRefunds();
+        var stock = new ConfirmingStock(store);
+        var saga = new OrderSagaProcessor(store, stock, new ScriptedPayments(), refunds, NullLogger<OrderSagaProcessor>.Instance);
+
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+
+        Assert.Equal(OrderStatus.Confirmado, order.Status);
+        Assert.Empty(refunds.Refunds);
+        Assert.Equal(0, stock.Releases);
+    }
+
+    /// Stock que, mientras este worker reserva, deja el pedido Confirmado (otro worker termina antes).
+    private sealed class ConfirmingStock(InMemoryStore store) : IStockClient
+    {
+        public int Releases { get; private set; }
+        public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct)
+        {
+            store.Orders[orderId].TryTransition(OrderStatus.Confirmado);
+            return Task.FromResult(StockReserveOutcome.Reserved);
+        }
+        public Task ReleaseAsync(Guid orderId, CancellationToken ct) { Releases++; return Task.CompletedTask; }
+    }
+
+    // ---- Pagos caido: el cobro pudo aplicarse sin que llegara la respuesta ----
+
+    [Fact]
+    public async Task Pagos_caido_libera_el_stock_y_pide_devolver_el_cobro_por_si_se_aplico()
+    {
+        var (saga, store, stock, pay, refunds) = BuildAt(Now);
+        pay.Throws = true;
+        var order = NewOrder(store);
+
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
+
+        Assert.Equal(RejectionReason.PagoNoDisponible, order.Reason);
+        Assert.Single(stock.Released);
+        Assert.Equal((order.Id, order.TotalCents), Assert.Single(refunds.Refunds));
+    }
+
+    [Fact]
+    public async Task Pagos_caido_no_deja_el_stock_trabado_aunque_la_devolucion_tampoco_pueda_hacerse()
+    {
+        var (saga, store, stock, pay, refunds) = BuildAt(Now);
+        pay.Throws = true; refunds.Outcome = RefundOutcome.Unavailable;
+        var order = NewOrder(store);
+
+        // Primero se libera el stock (no depende de Pagos) y despues se reintenta la devolucion.
+        Assert.Equal(MessageDisposition.Requeue, await saga.HandleAsync(Message(order), CancellationToken.None));
+        Assert.Equal(OrderStatus.Rechazado, order.Status);
+        Assert.Single(stock.Released);
+
+        refunds.Outcome = RefundOutcome.NothingCharged;   // Pagos vuelve y confirma que nunca se cobro
+        Assert.Equal(MessageDisposition.Ack, await saga.HandleAsync(Message(order), CancellationToken.None));
     }
 
     [Fact]

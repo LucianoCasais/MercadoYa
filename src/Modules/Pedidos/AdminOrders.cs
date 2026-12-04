@@ -7,28 +7,49 @@ namespace MercadoYa.Modules.Pedidos;
 public sealed record AdminOrderSummary(Guid Id, string BuyerName, string Status, string? Reason, long TotalCents,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int ItemCount);
 public sealed record AdminOrderPage(IReadOnlyList<AdminOrderSummary> Items, int Page, int PageSize, int Total);
-/// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado".
-public sealed record ChangeOrderStatusRequest(string? Status);
+/// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado". Note es el motivo: obligatorio al cancelar (3 a 200
+/// caracteres) y opcional al marcar como entregado.
+public sealed record ChangeOrderStatusRequest(string? Status, string? Note = null);
 /// Una fila del historial de estados (GET /admin/orders/{id}/history). From es null en el alta del pedido; ActorType es Cliente,
-/// Admin o Sistema y ActorName el nombre de la persona o del componente.
-public sealed record OrderStatusChangeResponse(string? From, string To, string? Reason, string ActorType, string ActorName, DateTimeOffset At);
+/// Admin o Sistema, ActorName el nombre de la persona o del componente, ActorId el id de Keycloak de la persona (null si lo hizo el
+/// sistema) y Note el motivo escrito por el admin.
+public sealed record OrderStatusChangeResponse(string? From, string To, string? Reason, string ActorType, string ActorName, string? ActorId,
+    string? Note, DateTimeOffset At);
 
 /// Puerto de acceso de admin a los pedidos (de cualquier usuario). Lo implementa EfOrderRepository.
 public interface IAdminOrderRepository
 {
     /// Pedidos mas nuevos primero, con filtro opcional por estado.
     Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct);
-    /// Pedido con sus items, rastreado para poder guardarlo despues de cambiarle el estado.
+    /// Pedido con sus items, solo para consultarlo.
     Task<Order?> FindAsync(Guid orderId, CancellationToken ct);
     /// Historial de estados del pedido, en el orden en que se escribio (del mas viejo al mas nuevo); null si el pedido no existe.
     Task<IReadOnlyList<OrderStatusChange>?> HistoryAsync(Guid orderId, CancellationToken ct);
-    Task SaveAsync(CancellationToken ct);
+    /// Empieza un cambio de estado: devuelve el pedido (null si no existe) con su fila BLOQUEADA hasta que se libere el resultado.
+    /// Un segundo cambio sobre el mismo pedido espera, y cuando entra ve el estado ya cambiado. Lanza OrderBusyException si la
+    /// espera pasa de 30 s.
+    Task<IOrderChange?> BeginChangeAsync(Guid orderId, CancellationToken ct);
 }
 
-public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidTransition, StockReleaseFailed, RefundFailed }
+/// Un cambio de estado en curso: el pedido con la fila bloqueada (SELECT ... FOR UPDATE dentro de una transaccion). Si se libera sin
+/// llamar a CommitAsync no se guarda nada y el bloqueo se suelta.
+public interface IOrderChange : IAsyncDisposable
+{
+    Order Order { get; }
+    /// Guarda lo que se le hizo al pedido (estado e historial) y suelta el bloqueo.
+    Task CommitAsync(CancellationToken ct);
+}
+
+/// Otro cambio sobre el mismo pedido sigue en curso despues de esperarlo el tiempo maximo.
+public sealed class OrderBusyException(Exception? inner = null) : Exception("El pedido esta siendo modificado por otra persona.", inner);
+
+public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidNote, InvalidTransition, Busy, StockReleaseFailed, RefundFailed }
 public sealed record ChangeStatusResult(ChangeStatusOutcome Outcome, OrderResponse? Order = null, string? Detail = null);
 
 /// Gestion de pedidos por el administrador: listar y pasar un pedido Confirmado a Entregado o Cancelado.
+/// Todo el cambio ocurre con la fila del pedido bloqueada: si dos admins (o dos clics) cambian el mismo pedido a la vez, el segundo
+/// espera, ve el estado nuevo y recibe 409. Sin el bloqueo los dos verian Confirmado, y "Cancelado" devolveria el cobro de un pedido
+/// que el otro acaba de entregar; un UPDATE condicional al final no alcanza porque la devolucion ya se habria hecho.
 /// Cancelar devuelve el cobro (Payments.RefundOrder) y libera el stock, las dos operaciones idempotentes, ANTES de cambiar el
 /// estado: si alguna falla el pedido sigue Confirmado y el admin puede reintentar sin riesgo de devolver o liberar dos veces.
 /// Se devuelve primero la plata y despues el stock: si lo segundo falla, lo peor que queda es stock retenido de mas (se arregla
@@ -74,17 +95,33 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
     {
         var history = await orders.HistoryAsync(orderId, ct);
         return history?.Select(h => new OrderStatusChangeResponse(h.FromStatus?.ToString(), h.ToStatus.ToString(), h.Reason?.ToString(),
-            h.ActorType.ToString(), h.ActorName, h.CreatedAt)).ToList();
+            h.ActorType.ToString(), h.ActorName, h.ActorId, h.Note, h.CreatedAt)).ToList();
     }
 
-    /// adminName es el nombre del admin que hace el cambio (sale de su token); queda en el historial del pedido.
-    public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct, string? adminName = null)
+    /// adminName y adminId salen del token del admin y quedan en el historial del pedido. note es el motivo: al cancelar es
+    /// obligatorio (3 a 200 caracteres); al marcar como entregado es opcional.
+    public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct,
+        string? adminName = null, string? adminId = null, string? note = null)
     {
         if (!TryParseStatus(requested, out var to) || to is not (OrderStatus.Entregado or OrderStatus.Cancelado))
             return new(ChangeStatusOutcome.InvalidStatus, Detail: "El estado debe ser Entregado o Cancelado.");
 
-        var order = await orders.FindAsync(orderId, ct);
-        if (order is null) return new(ChangeStatusOutcome.NotFound);
+        var cleanNote = OrderActor.CleanNote(note);
+        if (to == OrderStatus.Cancelado && (cleanNote is null || cleanNote.Length < OrderActor.MinNoteLength))
+            return new(ChangeStatusOutcome.InvalidNote, Detail: $"Para cancelar un pedido hay que indicar el motivo ({OrderActor.MinNoteLength} a {OrderActor.MaxNoteLength} caracteres).");
+        if (note is not null && note.Trim().Length > OrderActor.MaxNoteLength)
+            return new(ChangeStatusOutcome.InvalidNote, Detail: $"El motivo admite hasta {OrderActor.MaxNoteLength} caracteres.");
+
+        IOrderChange? change;
+        try { change = await orders.BeginChangeAsync(orderId, ct); }
+        catch (OrderBusyException)
+        {
+            return new(ChangeStatusOutcome.Busy, Detail: "El pedido esta siendo modificado por otra persona. Reintenta en unos segundos.");
+        }
+        if (change is null) return new(ChangeStatusOutcome.NotFound);
+        await using var _locked = change;   // si no se llega al commit, se suelta el bloqueo sin guardar nada
+
+        var order = change.Order;
         if (order.Status != OrderStatus.Confirmado)
             return new(ChangeStatusOutcome.InvalidTransition,
                 Detail: $"El pedido esta {order.Status}; solo un pedido Confirmado puede pasar a {to}.");
@@ -101,8 +138,8 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             }
         }
 
-        order.TryTransition(to, actor: OrderActor.Admin(adminName));
-        await orders.SaveAsync(ct);
+        order.TryTransition(to, actor: OrderActor.Admin(adminName, adminId), note: cleanNote);
+        await change.CommitAsync(ct);
         return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order));
     }
 

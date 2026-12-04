@@ -670,6 +670,55 @@
           }
         },
         {
+          "name": "Misma clave con otro carrito (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Dice que la clave ya se uso\", () => pm.expect(pm.response.json().title).to.eql(\"Clave de idempotencia reutilizada\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "Corre despues de `Crear pedido` y de `Repetir el mismo pedido`: usa la MISMA `Idempotency-Key` pero con otra cantidad. Responde 409 (la clave ya se uso para un pedido con otro contenido) y no crea ni devuelve ningun pedido.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Ver mi pedido",
           "event": [
             {
@@ -1381,7 +1430,7 @@
             "description": "Confirmado → Entregado (o Cancelado, que devuelve el cobro y libera el stock). Si el pedido no está Confirmado: 409.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"Entregado\"\n}",
+              "raw": "{\n  \"status\": \"Entregado\",\n  \"note\": \"Opcional: una nota sobre la entrega\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1425,10 +1474,10 @@
                 "status"
               ]
             },
-            "description": "Un pedido Entregado ya no se puede cancelar.",
+            "description": "Un pedido Entregado ya no se puede cancelar: 409. Cancelar exige `note` (el motivo); sin él la respuesta es 400.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"Cancelado\"\n}",
+              "raw": "{\n  \"status\": \"Cancelado\",\n  \"note\": \"Motivo de la cancelación (3 a 200 caracteres)\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

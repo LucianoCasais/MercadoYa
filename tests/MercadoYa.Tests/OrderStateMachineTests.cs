@@ -91,4 +91,37 @@ public class OrderStateMachineTests
 
     [Fact] public void El_nombre_del_actor_se_recorta_al_maximo_de_la_columna() =>
         Assert.Equal(OrderActor.MaxNameLength, OrderActor.Cliente(new string('x', 500)).Name.Length);
+
+    [Fact] public void Las_personas_llevan_su_id_y_el_sistema_no()
+    {
+        Assert.Equal("sub-1", OrderActor.Admin("Diego", "  sub-1 ").Id);
+        Assert.Equal("desconocido", OrderActor.Admin("Diego").Id);        // sin id en el token: la tabla igual lo exige
+        Assert.Equal("desconocido", OrderActor.Cliente("Ana", "  ").Id);
+        Assert.Equal(OrderActor.MaxIdLength, OrderActor.Cliente("Ana", new string('x', 300)).Id!.Length);
+        Assert.Null(OrderActor.Saga.Id);
+        Assert.Null(OrderActor.Checkout.Id);
+        Assert.Null(OrderActor.Sistema.Id);
+    }
+
+    [Fact] public void El_cambio_guarda_el_id_del_actor_y_la_nota_sin_espacios_sobrantes()
+    {
+        var o = new Order(); o.TryTransition(OrderStatus.Confirmado);
+        Assert.True(o.TryTransition(OrderStatus.Cancelado, actor: OrderActor.Admin("Diego", "sub-diego"), note: "  Cliente arrepentido  "));
+        var h = o.History[1];
+        Assert.Equal("sub-diego", h.ActorId);
+        Assert.Equal("Cliente arrepentido", h.Note);
+        Assert.Null(o.History[0].ActorId);
+        Assert.Null(o.History[0].Note);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(" motivo ", "motivo")]
+    public void La_nota_se_limpia_y_si_queda_vacia_es_null(string? note, string? expected) =>
+        Assert.Equal(expected, OrderActor.CleanNote(note));
+
+    [Fact] public void La_nota_se_recorta_al_maximo_de_la_columna() =>
+        Assert.Equal(OrderActor.MaxNoteLength, OrderActor.CleanNote(new string('x', 500))!.Length);
 }

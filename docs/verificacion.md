@@ -9,7 +9,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 03/12 sobre el sistema recién levantado, y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 03/12 sobre el sistema recién levantado (después se agregaron la 9d y la 9e, cancelar sin motivo y motivo en el historial, que quedan por correr), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
@@ -31,7 +31,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 518 tests, todos correctos (03/12); la cobertura de la tabla se midió con los 518. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 545 tests, todos correctos (03/12, con el bloqueo del cambio de estado, el motivo de cancelación y la devolución en la SAGA); la cobertura de la tabla se midió antes, con 518. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw

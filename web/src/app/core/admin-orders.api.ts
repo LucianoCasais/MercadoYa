@@ -17,13 +17,18 @@ export interface AdminOrderSummary {
   itemCount: number;
 }
 
-/** Una entrada del historial de estados de un pedido. `from` es null en el alta; `actorType` es Cliente, Admin o Sistema. */
+/**
+ * Una entrada del historial de estados de un pedido. `from` es null en el alta; `actorType` es Cliente, Admin o Sistema;
+ * `actorId` es el id de Keycloak de la persona (null si lo hizo el sistema) y `note` el motivo que escribio el admin al cancelar.
+ */
 export interface OrderStatusChange {
   from: OrderStatus | null;
   to: OrderStatus;
   reason: string | null;
   actorType: 'Cliente' | 'Admin' | 'Sistema';
   actorName: string;
+  actorId: string | null;
+  note: string | null;
   at: string;
 }
 
@@ -52,8 +57,11 @@ export class AdminOrdersApi {
     return this.http.get<OrderStatusChange[]>(`${this.base}/${encodeURIComponent(id)}/history`);
   }
 
-  /** Confirmado -> Entregado | Cancelado. Cancelar devuelve el cobro y libera el stock; 503 si Pagos o el stock no responden (el pedido sigue Confirmado); 409 si el pedido ya no esta Confirmado. */
-  changeStatus(id: string, status: AdminTargetStatus): Observable<Order> {
-    return this.http.patch<Order>(`${this.base}/${encodeURIComponent(id)}/status`, { status });
+  /**
+   * Confirmado -> Entregado | Cancelado. Cancelar exige `note` (el motivo, de 3 a 200 caracteres), devuelve el cobro y libera el stock;
+   * 503 si Pagos o el stock no responden (el pedido sigue Confirmado); 409 si el pedido ya no esta Confirmado o lo esta cambiando otra persona.
+   */
+  changeStatus(id: string, status: AdminTargetStatus, note?: string): Observable<Order> {
+    return this.http.patch<Order>(`${this.base}/${encodeURIComponent(id)}/status`, note ? { status, note } : { status });
   }
 }

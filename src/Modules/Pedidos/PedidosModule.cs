@@ -31,6 +31,8 @@ public sealed class PedidosDbContext(DbContextOptions<PedidosDbContext> options)
             e.Property(x => x.Reason).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.ActorType).HasConversion<string>().HasMaxLength(10);
             e.Property(x => x.ActorName).HasMaxLength(OrderActor.MaxNameLength);
+            e.Property(x => x.ActorId).HasMaxLength(OrderActor.MaxIdLength);
+            e.Property(x => x.Note).HasMaxLength(OrderActor.MaxNoteLength);
         });
         m.Entity<OrderItem>(e => { e.ToTable("OrderItem"); e.HasKey(x => new { x.OrderId, x.ProductId }); });
     }
@@ -74,7 +76,7 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
     {
         var status = to.ToString();
         var why = reason?.ToString();
-        var actorType = OrderActor.Saga.Type.ToString();
+        var actorType = OrderActor.Saga.Type.ToString();   // ActorId y Note quedan NULL: lo hizo el sistema
         var actorName = OrderActor.Saga.Name;
         var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH changed AS (
@@ -128,6 +130,49 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
 
     public Task<Order?> FindAsync(Guid orderId, CancellationToken ct) =>
         db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+    /// BEGIN; SET LOCAL lock_timeout; SELECT ... FOR UPDATE; leer el pedido (ya con el estado vigente). La transaccion queda abierta
+    /// hasta CommitAsync o hasta liberar el resultado: el segundo cambio sobre el mismo pedido espera en el FOR UPDATE.
+    /// Solo bloquea pedidos Confirmados que cambia el admin; la SAGA actualiza pedidos Pendiente, asi que no se cruzan.
+    public async Task<IOrderChange?> BeginChangeAsync(Guid orderId, CancellationToken ct)
+    {
+        var tx = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '30s'", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM pedidos."Order" WHERE "Id" = {orderId} FOR UPDATE""", ct);
+            var order = await db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == orderId, ct);   // lectura nueva: ve lo que dejo el cambio anterior
+            if (order is null)
+            {
+                await tx.DisposeAsync();
+                return null;
+            }
+            return new EfOrderChange(db, tx, order);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            await tx.DisposeAsync();
+            throw new OrderBusyException(ex);
+        }
+        catch
+        {
+            await tx.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class EfOrderChange(PedidosDbContext db, Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx, Order order) : IOrderChange
+    {
+        public Order Order => order;
+
+        public async Task CommitAsync(CancellationToken ct)
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        public ValueTask DisposeAsync() => tx.DisposeAsync();   // sin commit: rollback y se suelta el bloqueo
+    }
 
     public async Task<IReadOnlyList<OrderStatusChange>?> HistoryAsync(Guid orderId, CancellationToken ct)
     {

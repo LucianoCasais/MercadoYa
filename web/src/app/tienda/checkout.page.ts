@@ -28,8 +28,12 @@ export class CheckoutPage {
   protected readonly sending = signal(false);
   protected readonly error = signal('');
 
-  /** Si el POST se repite con esta misma clave (doble clic, reintento tras un corte de red) la API devuelve el mismo pedido. */
-  private readonly idempotencyKey = newKey();
+  /**
+   * Si el POST se repite con esta misma clave (doble clic, reintento tras un corte de red) la API devuelve el mismo pedido.
+   * Se renueva cuando la API dejo claro que ese intento termino (503: el pedido quedo Rechazado; 409: la clave ya era de otro
+   * pedido): reintentar con la misma clave devolveria siempre aquel resultado y la compra nunca se podria rehacer.
+   */
+  private idempotencyKey = newKey();
 
   protected go(delta: number): void {
     this.error.set('');
@@ -48,6 +52,7 @@ export class CheckoutPage {
         void this.router.navigate(['/tienda/pedido', order.id]);
       },
       error: (e: HttpErrorResponse) => {
+        if (e.status === 503 || e.status === 409) this.idempotencyKey = newKey();
         this.error.set(this.message(e));
         this.sending.set(false);
       },
@@ -58,6 +63,7 @@ export class CheckoutPage {
     if (e.status === 0) return 'No pudimos conectar con el servidor. Revisá que la API esté levantada.';
     if (e.status === 400) return e.error?.detail ?? 'El pedido no es válido.';
     if (e.status === 401 || e.status === 403) return 'Tu sesión venció o no tenés permiso para comprar. Volvé a iniciar sesión.';
+    if (e.status === 409) return 'Este pedido ya se había intentado con otro contenido. Volvé a confirmar para hacerlo de nuevo.';
     if (e.status === 503) return e.error?.detail ?? 'No pudimos enviar el pedido a procesar. Probá de nuevo en unos minutos.';
     return 'Ocurrió un error inesperado. Probá de nuevo en unos minutos.';
   }

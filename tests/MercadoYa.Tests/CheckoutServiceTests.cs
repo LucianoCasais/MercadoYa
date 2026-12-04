@@ -69,7 +69,7 @@ public class CheckoutServiceTests
     private static readonly ProductInfo Cafe = new(2, "Cafe molido 250 g", 520000, true);
     private static readonly ProductInfo Baja = new(3, "Producto dado de baja", 100000, false);
 
-    private static CheckoutService Build(InMemoryOrders orders, ScriptedStock stock, ScriptedPayments payments) =>
+    private static CheckoutService Build(IOrderRepository orders, ScriptedStock stock, ScriptedPayments payments) =>
         new(new StubProducts(Yerba, Cafe, Baja), stock, payments, orders, NullLogger<CheckoutService>.Instance);
 
     private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) =>
@@ -257,6 +257,64 @@ public class CheckoutServiceTests
         Assert.Equal(first.Order!.Id, second.Order!.Id);
         Assert.Equal(1, stock.Reserves);
         Assert.Equal(1, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Reintento_con_la_misma_clave_y_los_mismos_productos_en_otro_orden_es_el_mismo_pedido()
+    {
+        var svc = Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments());
+
+        var first = await svc.PlaceAsync("user-1", "key-1", Items((1, 2), (2, 1)), CancellationToken.None);
+        var second = await svc.PlaceAsync("user-1", "key-1", Items((2, 1), (1, 1), (1, 1)), CancellationToken.None);   // mismas lineas, desordenadas y repetidas
+
+        Assert.True(second.Replayed);
+        Assert.Equal(first.Order!.Id, second.Order!.Id);
+    }
+
+    [Theory]
+    [InlineData(1, 2)]   // misma clave, otra cantidad
+    [InlineData(2, 1)]   // misma clave, otro producto
+    public async Task Misma_clave_con_otro_carrito_no_devuelve_el_pedido_anterior_y_no_reserva_ni_cobra_de_nuevo(int productId, int quantity)
+    {
+        var stock = new ScriptedStock(); var pay = new ScriptedPayments();
+        var orders = new InMemoryOrders();
+        var svc = Build(orders, stock, pay);
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        var r = await svc.PlaceAsync("user-1", "key-1", Items((productId, quantity)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.False(r.IsValid);
+        Assert.Null(r.Order);
+        Assert.False(r.Replayed);
+        Assert.Contains("clave", r.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(orders.Saved);
+        Assert.Equal(1, stock.Reserves);
+        Assert.Equal(1, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Misma_clave_con_otro_carrito_en_una_carrera_tambien_es_409()
+    {
+        // La otra request gana la carrera con otro carrito: en el primer intento no se ve, y al insertar ya existe.
+        var other = new Order { UserId = "user-1", IdempotencyKey = "key-1" };
+        other.Items.Add(new OrderItem { OrderId = other.Id, ProductId = 2, ProductName = "Otro", UnitPriceCents = 100, Quantity = 1 });
+        var svc = Build(new LateWinnerOrders(other), new ScriptedStock(), new ScriptedPayments());
+
+        var r = await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.Null(r.Order);
+    }
+
+    /// La clave aparece recien despues de intentar insertar (otra request la registro en el medio).
+    private sealed class LateWinnerOrders(Order winner) : IOrderRepository
+    {
+        private bool _inserted;
+        public Task<Order?> FindByKeyAsync(string userId, string key, CancellationToken ct) => Task.FromResult(_inserted ? winner : null);
+        public Task<Order?> FindByIdAsync(string userId, Guid orderId, CancellationToken ct) => Task.FromResult<Order?>(null);
+        public Task<bool> TryAddAsync(Order order, CancellationToken ct) { _inserted = true; return Task.FromResult(false); }
+        public Task SaveAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
     [Fact]

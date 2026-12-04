@@ -59,10 +59,13 @@ public interface IOrderRepository
 }
 
 /// Accepted = el pedido quedo Pendiente y se publico a RabbitMQ (modo Async, responde 202). BrokerDown = no se pudo publicar (503).
-public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false)
+/// KeyReused = la clave de idempotencia ya se uso para un pedido con otro contenido (409): no se devuelve ese pedido ni se crea otro.
+public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false, bool KeyReused = false)
 {
     public bool IsValid => Error is null;
     public static PlaceOrderResult Fail(string error) => new(null, error, false);
+    public static PlaceOrderResult Reused() => new(null,
+        "Esa clave de idempotencia ya se usó para un pedido con otro contenido. Para hacer un pedido nuevo hay que usar una clave nueva.", false, KeyReused: true);
 }
 
 /// Checkout. Dos modos (Checkout:Mode, ver CheckoutOptions):
@@ -92,7 +95,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
 
         // Reintento de una request ya procesada (doble clic, reintento de red): se devuelve el mismo pedido.
         var existing = await orders.FindByKeyAsync(userId, key, ct);
-        if (existing is not null) return new PlaceOrderResult(ToResponse(existing), null, true);
+        if (existing is not null) return Replay(existing, lines);
 
         var found = await products.GetAsync(lines.Select(l => l.ProductId).ToArray(), ct);
         foreach (var l in lines)
@@ -106,15 +109,13 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
             order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = p.Id, ProductName = p.Name, UnitPriceCents = p.PriceCents, Quantity = l.Quantity });
         }
         order.TotalCents = order.Items.Sum(i => i.UnitPriceCents * i.Quantity);   // precios congelados al comprar
-        order.RecordCreation(OrderActor.Cliente(order.BuyerName));   // primera fila del historial de estados
+        order.RecordCreation(OrderActor.Cliente(order.BuyerName, userId));   // primera fila del historial de estados
 
         if (!await orders.TryAddAsync(order, ct))
         {
             // Dos requests simultaneas con la misma clave: gano la otra.
             existing = await orders.FindByKeyAsync(userId, key, ct);
-            return existing is null
-                ? PlaceOrderResult.Fail("No se pudo registrar el pedido.")
-                : new PlaceOrderResult(ToResponse(existing), null, true);
+            return existing is null ? PlaceOrderResult.Fail("No se pudo registrar el pedido.") : Replay(existing, lines);
         }
 
         if (options?.Mode == CheckoutMode.Async) return await PublishAsync(order, correlationId, ct);
@@ -149,6 +150,15 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         await orders.SaveAsync(ct);
         if (order.Status == OrderStatus.Confirmado) await ConfirmSafelyAsync(order.Id, ct);   // despues de guardar el pedido, como la SAGA
         return new PlaceOrderResult(ToResponse(order), null, false);
+    }
+
+    /// Reintento con una clave ya usada: si el carrito es el mismo se devuelve el pedido existente; si es otro, la clave se reutilizo
+    /// por error y devolver aquel pedido haria creer que se compro lo nuevo. Se compara producto y cantidad (precios y nombres no).
+    private static PlaceOrderResult Replay(Order existing, IReadOnlyList<OrderLineRequest> lines)
+    {
+        var same = existing.Items.Count == lines.Count
+            && existing.Items.OrderBy(i => i.ProductId).Zip(lines, (i, l) => i.ProductId == l.ProductId && i.Quantity == l.Quantity).All(x => x);
+        return same ? new PlaceOrderResult(ToResponse(existing), null, true) : PlaceOrderResult.Reused();
     }
 
     /// Modo Async: el pedido ya esta guardado como Pendiente; se publica OrderRequested y se responde sin esperar a la SAGA.

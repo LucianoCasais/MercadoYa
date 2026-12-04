@@ -37,7 +37,7 @@ import { AuthService } from '../core/auth.service';
     .who { display: block; padding: 0 12px 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
     .body { padding: 24px; max-width: none; width: 100%; }
     @media (max-width: 760px) {
-      .adm { grid-template-columns: 1fr; min-height: 0; }
+      .adm { grid-template-columns: minmax(0, 1fr); min-height: 0; }
       .side { border-right: 0; border-bottom: 1px solid var(--line); }
       nav { flex-direction: row; flex-wrap: wrap; }
       .n { width: auto; }

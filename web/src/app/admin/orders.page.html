@@ -47,11 +47,27 @@
                 {{ openId() === o.id ? 'Ocultar' : 'Ver detalle' }}
               </button>
               @if (o.status === 'Confirmado') {
-                <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="change(o, 'Entregado')">Marcar entregado</button>
-                <button class="btn o sm danger" type="button" [disabled]="busyId() === o.id" (click)="change(o, 'Cancelado')">Cancelar</button>
+                <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="deliver(o)">Marcar entregado</button>
+                <button class="btn o sm danger" type="button" [disabled]="busyId() === o.id" (click)="askCancel(o)" [attr.aria-expanded]="cancelingId() === o.id">Cancelar</button>
               }
             </td>
           </tr>
+          @if (cancelingId() === o.id) {
+            <tr class="cancel-row">
+              <td colspan="6">
+                <form class="cancel-box" (ngSubmit)="confirmCancel(o)">
+                  <label [for]="'nota-' + o.id">Motivo de la cancelación (queda en el historial del pedido)</label>
+                  <textarea [id]="'nota-' + o.id" name="nota" rows="2" [maxlength]="noteMax" [(ngModel)]="cancelNote" required
+                    placeholder="Por ejemplo: el cliente pidió cancelar la compra"></textarea>
+                  <p class="muted hint">Se devuelve el cobro, se libera el stock reservado y no se puede deshacer. {{ cancelNote.trim().length }}/{{ noteMax }} (mínimo {{ noteMin }}).</p>
+                  <div class="acts">
+                    <button class="btn sm danger" type="submit" [disabled]="busyId() === o.id || !noteValid">Confirmar cancelación</button>
+                    <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="dismissCancel()">Volver</button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+          }
           @if (openId() === o.id) {
             <tr class="det">
               <td colspan="6">
@@ -95,8 +111,8 @@
                           <tr>
                             <td class="muted">{{ h.at | date: 'dd/MM/yyyy HH:mm:ss' }}</td>
                             <td>{{ h.from ? h.from + ' → ' + h.to : 'Alta del pedido (' + h.to + ')' }}</td>
-                            <td>{{ reasonText(h.reason) || '—' }}</td>
-                            <td>{{ actorText(h) }}</td>
+                            <td>{{ whyText(h) }}</td>
+                            <td [attr.title]="h.actorId ? 'Usuario: ' + h.actorId : null">{{ actorText(h) }}</td>
                           </tr>
                         }
                       </tbody>

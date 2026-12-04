@@ -42,6 +42,11 @@ export class AdminOrdersPage implements OnInit {
   protected readonly notice = signal<{ ok: boolean; text: string } | null>(null);
   /** Pedido con una accion en curso (deshabilita sus botones). */
   protected readonly busyId = signal<string | null>(null);
+  /** Pedido cuyo formulario de cancelacion esta abierto: cancelar exige escribir el motivo. */
+  protected readonly cancelingId = signal<string | null>(null);
+  protected cancelNote = '';
+  protected readonly noteMin = 3;
+  protected readonly noteMax = 200;
 
   /** Pedido con el detalle abierto (uno a la vez). */
   protected readonly openId = signal<string | null>(null);
@@ -146,16 +151,39 @@ export class AdminOrdersPage implements OnInit {
 
   // ---- Cambio de estado ----
 
-  protected change(o: AdminOrderSummary, to: AdminTargetStatus): void {
-    const question =
-      to === 'Cancelado'
-        ? `¿Cancelar el pedido de ${o.buyerName}? Se devuelve el cobro, se libera el stock reservado y no se puede deshacer.`
-        : `¿Marcar como entregado el pedido de ${o.buyerName}?`;
-    if (!confirm(question)) return;
+  /** Marcar como entregado: pide confirmacion y listo. */
+  protected deliver(o: AdminOrderSummary): void {
+    if (!confirm(`¿Marcar como entregado el pedido de ${o.buyerName}?`)) return;
+    this.send(o, 'Entregado');
+  }
+
+  /** Cancelar: abre el formulario del motivo (el pedido se cancela recien al confirmarlo ahi). */
+  protected askCancel(o: AdminOrderSummary): void {
+    this.cancelingId.set(o.id);
+    this.cancelNote = '';
+  }
+
+  protected dismissCancel(): void {
+    this.cancelingId.set(null);
+    this.cancelNote = '';
+  }
+
+  protected get noteValid(): boolean {
+    const n = this.cancelNote.trim().length;
+    return n >= this.noteMin && n <= this.noteMax;
+  }
+
+  protected confirmCancel(o: AdminOrderSummary): void {
+    if (!this.noteValid) return;
+    this.send(o, 'Cancelado', this.cancelNote.trim());
+  }
+
+  private send(o: AdminOrderSummary, to: AdminTargetStatus, note?: string): void {
     this.busyId.set(o.id);
-    this.api.changeStatus(o.id, to).subscribe({
+    this.api.changeStatus(o.id, to, note).subscribe({
       next: (updated) => {
         this.busyId.set(null);
+        this.dismissCancel();
         this.notice.set({ ok: true, text: `Pedido de ${o.buyerName}: ${to === 'Cancelado' ? 'cancelado, cobro devuelto y stock liberado' : 'marcado como entregado'}.` });
         if (this.status && this.status !== updated.status) {
           // Con un filtro activo el pedido ya no pertenece a la lista: se vuelve a pedir.
@@ -174,6 +202,7 @@ export class AdminOrdersPage implements OnInit {
       error: (e: HttpErrorResponse) => {
         this.busyId.set(null);
         this.notice.set({ ok: false, text: readProblem(e).message });
+        if (e.status === 409 || e.status === 404) this.dismissCancel();   // el pedido ya cambio: el formulario ya no corresponde
         // 409 / 404: el pedido cambio mientras se miraba la lista; se recarga para mostrar el estado real.
         if (e.status === 409 || e.status === 404) this.load();
       },
@@ -183,6 +212,11 @@ export class AdminOrdersPage implements OnInit {
   /** "Cliente" / "Admin: Luciano" / "Sistema: SAGA (worker)". */
   protected actorText(c: OrderStatusChange): string {
     return c.actorType === 'Cliente' && c.actorName === 'Cliente' ? 'Cliente' : `${c.actorType}: ${c.actorName}`;
+  }
+
+  /** Columna "Motivo": el motivo del rechazo, o el texto que escribio el admin al cancelar. */
+  protected whyText(c: OrderStatusChange): string {
+    return this.reasonText(c.reason) || c.note || '—';
   }
 
   protected reasonText(reason: string | null): string {

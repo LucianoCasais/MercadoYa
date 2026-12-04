@@ -1,6 +1,6 @@
 """Checklist E2E de MercadoYa contra el sistema levantado con `docker compose up -d --build`.
 
-Recorre los 15 puntos de docs/verificacion.md (31 comprobaciones) por la API y la base, iniciando sesion igual que la web
+Recorre los 15 puntos de docs/verificacion.md (33 comprobaciones) por la API y la base, iniciando sesion igual que la web
 (Authorization Code + PKCE con redirect a http://localhost:3000). Solo usa la biblioteca estandar de Python 3.
 
     python tests/e2e/checklist_e2e.py
@@ -204,11 +204,19 @@ check("8", "Ajuste de stock +5: cambia el stock, queda un movimiento 'Ajuste' y 
 o1 = wait_final(buy([(P_NORMAL, 1)])[1]["id"]); o2 = wait_final(buy([(P_NORMAL, 2)])[1]["id"])
 s1, r1, _, _ = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Entregado"})
 before = stock(P_NORMAL)
-s2, r2, _, _ = call("PATCH", f"/api/v1/admin/orders/{o2['id']}/status", "admin", {"status": "Cancelado"})
+MOTIVO = "El cliente pidio cancelar la compra"
+s2, r2, _, _ = call("PATCH", f"/api/v1/admin/orders/{o2['id']}/status", "admin", {"status": "Cancelado", "note": MOTIVO})
 check("9a", "Pedido Confirmado -> Entregado", s1 == 200 and r1["status"] == "Entregado", f"{o1['status']} -> {r1.get('status')}")
 check("9b", "Pedido Confirmado -> Cancelado libera el stock", s2 == 200 and r2["status"] == "Cancelado" and stock(P_NORMAL) == before + 2, f"stock {before} -> {stock(P_NORMAL)}")
-s3 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado"})[0]
+s3 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado", "note": MOTIVO})[0]
 check("9c", "Un pedido Entregado ya no se puede cancelar (409)", s3 == 409, str(s3))
+s4 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado"})[0]
+check("9d", "Cancelar sin indicar el motivo se rechaza (400)", s4 == 400, str(s4))
+hs2, h2, _, _ = call("GET", f"/api/v1/admin/orders/{o2['id']}/history", "admin")
+mine = (h2 or [{}])[-1] if hs2 == 200 and h2 else {}
+check("9e", "El historial del pedido cancelado dice quien lo cancelo (con su id de Keycloak) y el motivo",
+      (mine.get("from"), mine.get("to"), mine.get("actorType"), mine.get("note")) == ("Confirmado", "Cancelado", "Admin", MOTIVO) and bool(mine.get("actorId")),
+      f"{mine.get('from')} -> {mine.get('to')} por {mine.get('actorName')} ({mine.get('actorType')}): {mine.get('note')}" if mine else f"historial {hs2}")
 
 # ---------------------------------------------------------------- 10. doble compra del ultimo stock
 last = create_product("Ultima unidad checklist", 150000, 1)

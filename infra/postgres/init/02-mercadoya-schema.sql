@@ -100,7 +100,9 @@ CREATE INDEX ix_order_pending ON pedidos."Order" ("PublishedAt") WHERE "Status" 
 -- Historial de estados: una fila por cada cambio del pedido, el alta incluida ("FromStatus" NULL). Responde "que paso con este pedido,
 -- quien lo cambio y cuando". La SAGA lo escribe en la MISMA sentencia que cambia el estado (CTE con UPDATE ... RETURNING), asi que el
 -- estado y su historial no pueden quedar desparejos; la API (alta, admin, checkout sincrono) lo escribe en la misma transaccion.
--- Quien: Cliente (el comprador), Admin (el panel) o Sistema (la SAGA del worker o el checkout sincrono de la API).
+-- Quien: Cliente (el comprador), Admin (el panel) o Sistema (la SAGA del worker o el checkout sincrono de la API). De una persona se
+-- guarda tambien su id de Keycloak ("ActorId", el `sub` del token, que no cambia aunque cambie el nombre); el sistema no tiene id.
+-- "Note" es el motivo que escribe el admin al cancelar un pedido (obligatorio en la cancelacion).
 CREATE TABLE pedidos."OrderStatusHistory" (
   "Id"         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   "OrderId"    uuid NOT NULL REFERENCES pedidos."Order"("Id") ON DELETE CASCADE,
@@ -109,9 +111,14 @@ CREATE TABLE pedidos."OrderStatusHistory" (
   "Reason"     varchar(20) CHECK ("Reason" IN ('SinStock','StockNoDisponible','PagoFallido','PagoNoDisponible','BrokerNoDisponible','Vencido')),
   "ActorType"  varchar(10) NOT NULL CHECK ("ActorType" IN ('Cliente','Admin','Sistema')),
   "ActorName"  varchar(150) NOT NULL,                    -- nombre del token (cliente o admin) o del componente (SAGA, checkout)
+  "ActorId"    varchar(100),                             -- `sub` de Keycloak; NULL cuando lo hizo el sistema
+  "Note"       varchar(200),                             -- motivo escrito por el admin (al cancelar)
   "CreatedAt"  timestamptz NOT NULL DEFAULT now(),
   CHECK (("FromStatus" IS NULL) = ("ToStatus" = 'Pendiente')),   -- sin estado anterior solo en el alta
-  CHECK (("ToStatus" = 'Rechazado') = ("Reason" IS NOT NULL))    -- el motivo acompana al rechazo, igual que en "Order"
+  CHECK (("ToStatus" = 'Rechazado') = ("Reason" IS NOT NULL)),   -- el motivo acompana al rechazo, igual que en "Order"
+  CHECK (("ActorType" = 'Sistema') = ("ActorId" IS NULL)),       -- las personas llevan id; el sistema, no
+  CHECK ("Note" IS NULL OR length(btrim("Note")) BETWEEN 3 AND 200),
+  CHECK ("ToStatus" <> 'Cancelado' OR "Note" IS NOT NULL)        -- no se cancela un pedido sin decir por que
 );
 CREATE INDEX ix_orderhistory_order ON pedidos."OrderStatusHistory" ("OrderId", "Id");   -- el historial se lee por pedido, en orden de escritura
 

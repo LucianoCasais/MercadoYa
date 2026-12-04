@@ -23,6 +23,8 @@ public static class CheckoutEndpoints
             var result = await checkout.PlaceAsync(userId, key, body, ct, BuyerInfo.From(http.User), correlationId);
             if (result.BrokerDown)
                 return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Servicio no disponible", detail: "No pudimos enviar el pedido a procesar. Probá de nuevo en unos minutos.");
+            if (result.KeyReused)
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Clave de idempotencia reutilizada", detail: result.Error);
             if (!result.IsValid)
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Pedido invalido", detail: result.Error);
             return result.Accepted
@@ -33,10 +35,11 @@ public static class CheckoutEndpoints
           .WithSummary("Crear un pedido (checkout)")
           .WithDescription("Crea el pedido con los precios actuales y lo deja Pendiente. El cuerpo lleva hasta 50 líneas de producto y cantidad (hasta 99 por producto). " +
                            "202: el pedido se aceptó y lo resuelve el worker; el resultado se consulta con `GET /orders/{id}`. " +
-                           "200: el pedido ya existía (reintento con el mismo `Idempotency-Key`: no se duplica). 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).")
+                           "200: el pedido ya existía (reintento con el mismo `Idempotency-Key` y el mismo contenido: no se duplica). 409: ese `Idempotency-Key` ya se usó para un pedido con otro contenido (hay que usar una clave nueva). 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).")
           .Produces<OrderResponse>(StatusCodes.Status202Accepted)
           .Produces<OrderResponse>(StatusCodes.Status200OK)
           .ProducesProblem(StatusCodes.Status400BadRequest)
+          .ProducesProblem(StatusCodes.Status409Conflict)
           .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // GET /orders/{id}: seguimiento. Solo el dueño del pedido; si es de otro usuario responde 404 (no revela que existe).
