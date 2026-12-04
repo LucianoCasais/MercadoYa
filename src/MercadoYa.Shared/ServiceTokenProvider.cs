@@ -51,8 +51,11 @@ public sealed record ServiceTokenOptions(string TokenUrl, string ClientId, strin
 /// Un pedido que falla por algo pasajero se repite hasta 3 veces en total (ver ServiceTokenOptions.RetryDelays):
 /// - sin respuesta: red, conexion rechazada o mas de RequestTimeout;
 /// - 5xx, 408 o 429;
-/// - 400 sin uno de los errores OAuth que dependen del client (ver DefinitiveErrors). Asi respondio Keycloak el 29/11 al
-///   usar una conexion a PostgreSQL que ya estaba cerrada, y el pedido siguiente anduvo.
+/// - una falla interna de Keycloak al autenticar el client: 400 unauthorized_client "Unexpected error when authenticating client"
+///   (ver KeycloakInternalError). Asi responde Keycloak si usa una conexion a PostgreSQL que ya estaba cerrada (el 29/11, y
+///   reproducido el 04/12 reiniciando PostgreSQL); si lo que falla es la busqueda del realm, responde 500 unknown_error. El
+///   pedido siguiente anda: Keycloak descarta la conexion cerrada;
+/// - 400 sin uno de los errores OAuth que dependen del client (ver DefinitiveErrors).
 /// Si se agotan los intentos, lanza HttpRequestException con 503: Polly (TransientFaults) la toma como transitoria.
 /// Un error que depende de la configuracion (secreto incorrecto, client inexistente...) no se reintenta: se lanza con el
 /// codigo y el error OAuth de Keycloak, para que el log diga que revisar.
@@ -70,6 +73,11 @@ public sealed class ServiceTokenProvider(IHttpClientFactory httpFactory, Service
     /// Errores OAuth (RFC 6749, seccion 5.2) que dependen de la configuracion del client: repetir el pedido da lo mismo.
     private static readonly HashSet<string> DefinitiveErrors =
         ["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope"];
+
+    /// Comienzo de la descripcion con que Keycloak responde una falla interna al autenticar el client (por ejemplo, su base no
+    /// respondio). Llega con el codigo unauthorized_client, el mismo de un client mal configurado: lo que la distingue es esta
+    /// descripcion. Un secreto incorrecto responde 401 "Invalid client or Invalid client credentials".
+    private const string KeycloakInternalError = "Unexpected error";
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -94,7 +102,7 @@ public sealed class ServiceTokenProvider(IHttpClientFactory httpFactory, Service
 
                     var error = await OAuthError.ReadAsync(res, ct);
                     problem = $"{(int)res.StatusCode} {error}";
-                    if (!IsTransient(res.StatusCode, error.Code))
+                    if (!IsTransient(res.StatusCode, error.Code, error.Description))
                     {
                         _logger.LogError("Keycloak rechazo el token de servicio de {ClientId}: {Problem}", options.ClientId, problem);
                         throw new HttpRequestException($"Keycloak rechazo el token de servicio de {options.ClientId}: {problem}. " +
@@ -124,8 +132,9 @@ public sealed class ServiceTokenProvider(IHttpClientFactory httpFactory, Service
     }
 
     /// Que respuestas de Keycloak vale la pena repetir (ver el comentario de la clase).
-    public static bool IsTransient(HttpStatusCode status, string? oauthError) =>
+    public static bool IsTransient(HttpStatusCode status, string? oauthError, string? description = null) =>
         (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+        || description?.StartsWith(KeycloakInternalError, StringComparison.OrdinalIgnoreCase) == true
         || (status == HttpStatusCode.BadRequest && (oauthError is null || !DefinitiveErrors.Contains(oauthError)));
 
     private async Task<HttpResponseMessage> RequestAsync(CancellationToken ct)

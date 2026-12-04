@@ -70,18 +70,36 @@ public class ServiceTokenProviderTests
 
     // ---- reintentos ----
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest, "unknown_error")]   // error interno de Keycloak (por ejemplo, una conexion cerrada a su base)
-    [InlineData(HttpStatusCode.BadRequest, null)]              // 400 sin cuerpo OAuth
-    [InlineData(HttpStatusCode.InternalServerError, null)]
-    [InlineData(HttpStatusCode.BadGateway, null)]
-    [InlineData(HttpStatusCode.ServiceUnavailable, null)]
-    [InlineData(HttpStatusCode.RequestTimeout, null)]
-    [InlineData(HttpStatusCode.TooManyRequests, null)]
-    public async Task Un_error_pasajero_de_Keycloak_se_reintenta_y_entrega_el_token(HttpStatusCode code, string? error)
+    // Las dos respuestas de Keycloak 26 cuando usa una conexion a PostgreSQL ya cerrada (reproducidas el 04/12 reiniciando PostgreSQL):
+    [InlineData(HttpStatusCode.BadRequest, "unauthorized_client", "Unexpected error when authenticating client")]   // falla al buscar el client
+    [InlineData(HttpStatusCode.InternalServerError, "unknown_error", "For more on this error consult the server log.")]   // falla al buscar el realm
+    [InlineData(HttpStatusCode.BadRequest, "unknown_error", null)]
+    [InlineData(HttpStatusCode.BadRequest, null, null)]              // 400 sin cuerpo OAuth
+    [InlineData(HttpStatusCode.BadGateway, null, null)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, null, null)]
+    [InlineData(HttpStatusCode.RequestTimeout, null, null)]
+    [InlineData(HttpStatusCode.TooManyRequests, null, null)]
+    public async Task Un_error_pasajero_de_Keycloak_se_reintenta_y_entrega_el_token(HttpStatusCode code, string? error, string? description)
     {
-        var kc = new ScriptedKeycloak(Status(code, error), Ok("tok-bueno"));
+        var kc = new ScriptedKeycloak(Status(code, error, description), Ok("tok-bueno"));
         Assert.Equal("tok-bueno", await Provider(kc).GetTokenAsync(default));
         Assert.Equal(2, kc.Calls);
+    }
+
+    [Fact]
+    public async Task La_falla_de_Keycloak_al_volver_PostgreSQL_se_reintenta_sin_culpar_al_secreto()
+    {
+        // Hallazgo 2 de componentes-spof-cap.md: el primer token despues de reiniciar PostgreSQL. Antes el pedido quedaba
+        // Rechazado (StockNoDisponible) y el log pedia revisar el secreto.
+        var kc = new ScriptedKeycloak(Status(HttpStatusCode.BadRequest, "unauthorized_client", "Unexpected error when authenticating client"), Ok());
+        var logger = new ListLogger();
+
+        Assert.Equal("tok", await Provider(kc, logger).GetTokenAsync(default));
+
+        var log = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, log.Level);
+        Assert.Contains("400 unauthorized_client (Unexpected error when authenticating client)", log.Message);
+        Assert.DoesNotContain("ClientSecret", log.Message);
     }
 
     [Fact]
@@ -103,7 +121,8 @@ public class ServiceTokenProviderTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, "unauthorized_client")]   // secreto incorrecto: asi responde Keycloak 26
+    [InlineData(HttpStatusCode.Unauthorized, "unauthorized_client", "Invalid client or Invalid client credentials")]   // secreto incorrecto (Keycloak 26)
+    [InlineData(HttpStatusCode.BadRequest, "unauthorized_client", "Client credentials setup required")]   // mismo codigo que la falla interna
     [InlineData(HttpStatusCode.Unauthorized, "invalid_client")]
     [InlineData(HttpStatusCode.BadRequest, "invalid_client")]
     [InlineData(HttpStatusCode.BadRequest, "invalid_request")]
@@ -113,9 +132,10 @@ public class ServiceTokenProviderTests
     [InlineData(HttpStatusCode.BadRequest, "invalid_scope")]
     [InlineData(HttpStatusCode.NotFound, "Realm does not exist")]   // TokenUrl de otro realm
     [InlineData(HttpStatusCode.Forbidden, null)]
-    public async Task Un_error_de_configuracion_no_se_reintenta_y_dice_que_revisar(HttpStatusCode code, string? error)
+    public async Task Un_error_de_configuracion_no_se_reintenta_y_dice_que_revisar(HttpStatusCode code, string? error,
+        string description = "detalle de Keycloak")
     {
-        var kc = new ScriptedKeycloak(Status(code, error, "detalle de Keycloak"), Ok());
+        var kc = new ScriptedKeycloak(Status(code, error, description), Ok());
         var logger = new ListLogger();
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => Provider(kc, logger).GetTokenAsync(default));

@@ -68,7 +68,8 @@ En la web:
 
 - sin respuesta (red, conexión rechazada o timeout);
 - 5xx, 408 o 429;
-- 400 sin uno de los errores OAuth que dependen del client: así respondió Keycloak el 29/11 al usar una conexión ya cerrada a PostgreSQL.
+- una falla interna de Keycloak al autenticar el client: `400 unauthorized_client` con la descripción "Unexpected error when authenticating client". Así responde cuando usa una conexión ya cerrada a PostgreSQL (29/11; reproducido el 04/12, ver hallazgo 2 de [`componentes-spof-cap.md`](./componentes-spof-cap.md)). El código es el mismo que el de un client mal configurado: lo distingue la descripción;
+- otro 400 sin uno de los errores OAuth que dependen del client.
 
 Un error de configuración (secreto incorrecto: 401 `unauthorized_client`; `invalid_client`, client o realm inexistente…) no se reintenta, y el log dice qué revisar. Si se agotan los intentos, el error sale como 503 y en el worker lo reintenta Polly.
 

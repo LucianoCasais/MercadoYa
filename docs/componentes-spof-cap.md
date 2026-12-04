@@ -46,11 +46,16 @@ Un componente es un SPOF si, al caerse, deja sin funcionar algo que el usuario n
 2. **El primer pedido después de que vuelve PostgreSQL se rechazaba. (Corregido el 04/12)** Keycloak usó una conexión cerrada, el pedido de token del worker falló con 400 y el worker no lo reintentó, porque un 4xx se considera definitivo. Ahora `ServiceTokenProvider` repite el pedido de token hasta 3 veces (esperas de 200 y 500 ms) cuando el problema es pasajero:
    - sin respuesta: red caída, conexión rechazada o más de 3 s sin contestar;
    - 5xx, 408 o 429;
-   - un 400 que no trae uno de los errores OAuth que dependen del client (`invalid_client`, `unauthorized_client`, `invalid_grant`, `invalid_request`, `invalid_scope`, `unsupported_grant_type`).
+   - una falla interna de Keycloak al autenticar el client: `400 unauthorized_client` con la descripción "Unexpected error when authenticating client". Es lo que pasó el 29/11. El código es el mismo que el de un client mal configurado, así que lo que se mira es la descripción;
+   - otro 400 que no trae uno de los errores OAuth que dependen del client (`invalid_client`, `unauthorized_client`, `invalid_grant`, `invalid_request`, `invalid_scope`, `unsupported_grant_type`).
 
-   Un secreto incorrecto (Keycloak responde 401 `unauthorized_client`) no se reintenta: falla enseguida y el log dice que hay que revisar `Keycloak:ClientSecret`. Si se agotan los 3 intentos, lanza un error 503, que en el worker Polly vuelve a reintentar como cualquier falla transitoria.
+   Un secreto incorrecto (Keycloak responde 401 `unauthorized_client` "Invalid client or Invalid client credentials") no se reintenta: falla enseguida y el log dice que hay que revisar `Keycloak:ClientSecret`. Si se agotan los 3 intentos, lanza un error 503, que en el worker Polly vuelve a reintentar como cualquier falla transitoria.
 
-   El 04/12 no se pudo reproducir el 400: con PostgreSQL reiniciado, y con PostgreSQL detenido 18 s mientras se pedían tokens, Keycloak respondió siempre 200. Por eso la corrección se verificó con `ServiceTokenProviderTests`, que simulan esa respuesta, y con la checklist E2E. La otra mitigación posible (que Keycloak valide las conexiones del pool) no hizo falta.
+   **Reproducido el 04/12.** Keycloak va a su base solo cuando el client no está en su caché, y su healthcheck (cada 10 s) descarta las conexiones cerradas. Por eso la falla aparece solo si el token se pide en los primeros segundos después de que vuelve PostgreSQL. Con la caché de Keycloak vacía y PostgreSQL reiniciado, el primer pedido de token recibió `400 unauthorized_client` "Unexpected error when authenticating client" (`500 unknown_error` si lo que falla es la búsqueda del realm) y el siguiente, 200. Con la app:
+   - **antes de esta corrección** el worker no reintentó, el pedido quedó `Rechazado (StockNoDisponible)` y el log pedía revisar el secreto (la primera versión del reintento trataba `unauthorized_client` como definitivo);
+   - **con la corrección**, el worker reintentó a los 200 ms y el pedido se confirmó, 10,6 s después de que volvió PostgreSQL.
+
+   Los tests de `ServiceTokenProviderTests` usan esas respuestas reales de Keycloak. La otra mitigación posible (que Keycloak valide las conexiones del pool) no hizo falta.
 3. **Sin `restart: unless-stopped`.** Una caída o un reinicio de Docker deja el sistema detenido hasta que alguien lo levante a mano.
 
 Después de cada prueba el sistema quedó consistente:
