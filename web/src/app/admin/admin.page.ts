@@ -26,7 +26,9 @@ import { AuthService } from '../core/auth.service';
   `,
   styles: `
     .adm { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
-    .side { background: var(--card); border-right: 1px solid var(--line); padding: 20px 16px; display: flex; flex-direction: column; }
+    /* El menu queda fijo a la altura de la ventana: con un listado largo, "Ver la tienda" y "Salir" siguen a la vista sin tener que bajar. */
+    .side { background: var(--card); border-right: 1px solid var(--line); padding: 20px 16px; display: flex; flex-direction: column;
+      position: sticky; top: 0; height: 100vh; align-self: start; overflow-y: auto; box-sizing: border-box; }
     .logo { font-weight: 800; font-size: 24px; letter-spacing: -.5px; color: var(--rt); text-decoration: none; }
     .side p { margin: 2px 0 16px; color: var(--muted); font-size: 14px; }
     nav { display: flex; flex-direction: column; }
@@ -38,7 +40,7 @@ import { AuthService } from '../core/auth.service';
     .body { padding: 24px; max-width: none; width: 100%; }
     @media (max-width: 760px) {
       .adm { grid-template-columns: minmax(0, 1fr); min-height: 0; }
-      .side { border-right: 0; border-bottom: 1px solid var(--line); }
+      .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
       nav { flex-direction: row; flex-wrap: wrap; }
       .n { width: auto; }
       .foot { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; }

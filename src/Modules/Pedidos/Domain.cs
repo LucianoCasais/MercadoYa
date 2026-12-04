@@ -8,6 +8,12 @@ public sealed class Order
     public string UserId { get; set; } = "";
     /// Nombre de quien compra, copiado del token al crear el pedido (queda congelado, como los precios).
     public string BuyerName { get; set; } = "";
+    /// Forma de entrega y datos de contacto indicados al comprar (quedan congelados con el pedido, como los precios). La direccion solo
+    /// existe con Envio. Los valores por defecto son solo los de un Order recien construido: CheckoutService siempre los completa.
+    public DeliveryMethod DeliveryMethod { get; set; } = DeliveryMethod.Retiro;
+    public string? DeliveryAddress { get; set; }
+    public string ContactPhone { get; set; } = "";
+    public string ContactEmail { get; set; } = "";
     public OrderStatus Status { get; private set; } = OrderStatus.Pendiente;
     public RejectionReason? Reason { get; private set; }
     public long TotalCents { get; set; }
@@ -19,6 +25,14 @@ public sealed class Order
     public List<OrderItem> Items { get; set; } = [];
     /// Historial de estados (una fila por cada cambio, el alta incluida). No se carga con el pedido: solo se agregan filas nuevas.
     public List<OrderStatusChange> History { get; set; } = [];
+
+    public void SetDelivery(DeliveryInfo d)
+    {
+        DeliveryMethod = d.Method;
+        DeliveryAddress = d.Method == DeliveryMethod.Envio ? d.Address : null;
+        ContactPhone = d.Phone;
+        ContactEmail = d.Email;
+    }
 
     /// Registra el alta del pedido (sin estado anterior) en el historial. Se llama una sola vez, al crearlo.
     public void RecordCreation(OrderActor actor) => AddHistory(null, Status, null, actor, CreatedAt);

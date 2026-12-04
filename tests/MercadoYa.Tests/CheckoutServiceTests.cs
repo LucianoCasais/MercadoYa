@@ -72,8 +72,9 @@ public class CheckoutServiceTests
     private static CheckoutService Build(IOrderRepository orders, ScriptedStock stock, ScriptedPayments payments) =>
         new(new StubProducts(Yerba, Cafe, Baja), stock, payments, orders, NullLogger<CheckoutService>.Instance);
 
+    /// Pedido con los productos indicados y un retiro en el local con telefono y email validos (los datos de entrega son obligatorios).
     private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) =>
-        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList());
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), "Retiro", null, OrderSamples.Phone, OrderSamples.Email);
 
     [Fact]
     public async Task Compra_aprobada_queda_Confirmada_con_precios_congelados()
@@ -315,6 +316,101 @@ public class CheckoutServiceTests
         public Task<Order?> FindByIdAsync(string userId, Guid orderId, CancellationToken ct) => Task.FromResult<Order?>(null);
         public Task<bool> TryAddAsync(Order order, CancellationToken ct) { _inserted = true; return Task.FromResult(false); }
         public Task SaveAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    // ---- datos de entrega y contacto (B4) ----
+    private static CreateOrderRequest WithDelivery(string? method, string? address, string? phone, string? email, params (int Id, int Qty)[] lines) =>
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), method, address, phone, email);
+
+    [Fact]
+    public async Task El_envio_guarda_la_direccion_el_telefono_y_el_email_con_el_pedido()
+    {
+        var orders = new InMemoryOrders();
+        var r = await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            WithDelivery(" Envio ", "  Av. Siempre Viva 742  ", " 11 5555-1234 ", " cliente@mercadoya.local ", (1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Envio", r.Order!.DeliveryMethod);
+        Assert.Equal("Av. Siempre Viva 742", r.Order.DeliveryAddress);   // sin espacios sobrantes
+        Assert.Equal("11 5555-1234", r.Order.ContactPhone);
+        Assert.Equal("cliente@mercadoya.local", r.Order.ContactEmail);
+        var saved = orders.Saved.Single();
+        Assert.Equal(DeliveryMethod.Envio, saved.DeliveryMethod);
+        Assert.Equal("Av. Siempre Viva 742", saved.DeliveryAddress);
+    }
+
+    [Fact]
+    public async Task El_retiro_no_lleva_direccion_aunque_se_envie_una()
+    {
+        var r = await Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            WithDelivery("Retiro", "Una direccion que no corresponde", OrderSamples.Phone, OrderSamples.Email, (1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Retiro", r.Order!.DeliveryMethod);
+        Assert.Null(r.Order.DeliveryAddress);
+    }
+
+    [Theory]
+    [InlineData(null, null, "11 5555-1234", "a@b.co", "forma de entrega")]
+    [InlineData("Correo", null, "11 5555-1234", "a@b.co", "forma de entrega")]
+    [InlineData("Envio", null, "11 5555-1234", "a@b.co", "dirección")]
+    [InlineData("Retiro", null, null, "a@b.co", "teléfono")]
+    [InlineData("Retiro", null, "123", "a@b.co", "teléfono")]
+    [InlineData("Retiro", null, "11 5555-1234", null, "email")]
+    [InlineData("Retiro", null, "11 5555-1234", "sin-arroba", "email")]
+    public async Task Sin_datos_de_entrega_validos_se_rechaza_sin_reservar_ni_cobrar_ni_guardar(string? method, string? address, string? phone, string? email, string expected)
+    {
+        var stock = new ScriptedStock(); var pay = new ScriptedPayments(); var orders = new InMemoryOrders();
+
+        var r = await Build(orders, stock, pay).PlaceAsync("user-1", "key-1", WithDelivery(method, address, phone, email, (1, 1)), CancellationToken.None);
+
+        Assert.False(r.IsValid);
+        Assert.Contains(expected, r.Error);
+        Assert.False(r.KeyReused);
+        Assert.Empty(orders.Saved);
+        Assert.Equal(0, stock.Reserves);
+        Assert.Equal(0, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Un_pedido_sin_ningun_dato_de_entrega_se_rechaza()
+    {
+        // Un cliente que no conoce los campos nuevos (cuerpo solo con items): 400 y no se crea nada.
+        var orders = new InMemoryOrders();
+        var r = await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            new CreateOrderRequest([new OrderLineRequest(1, 1)]), CancellationToken.None);
+        Assert.False(r.IsValid);
+        Assert.Empty(orders.Saved);
+    }
+
+    [Fact]
+    public async Task Reintento_con_los_mismos_datos_y_el_email_en_otras_mayusculas_es_el_mismo_pedido()
+    {
+        var svc = Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments());
+        var first = await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", OrderSamples.Phone, "Cliente@MercadoYa.local", (1, 1)), CancellationToken.None);
+        var again = await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", OrderSamples.Phone, "cliente@mercadoya.local", (1, 1)), CancellationToken.None);
+
+        Assert.True(again.Replayed);
+        Assert.Equal(first.Order!.Id, again.Order!.Id);
+    }
+
+    [Theory]
+    [InlineData("Retiro", null, "11 5555-1234", "cliente@mercadoya.local")]   // otra forma de entrega
+    [InlineData("Envio", "Otra calle 999", "11 5555-1234", "cliente@mercadoya.local")]   // otra direccion
+    [InlineData("Envio", "Calle 12345", "11 4444-0000", "cliente@mercadoya.local")]   // otro telefono
+    [InlineData("Envio", "Calle 12345", "11 5555-1234", "otro@mercadoya.local")]   // otro email
+    public async Task Misma_clave_y_mismos_productos_pero_otros_datos_de_entrega_es_409(string method, string? address, string phone, string email)
+    {
+        var stock = new ScriptedStock(); var orders = new InMemoryOrders();
+        var svc = Build(orders, stock, new ScriptedPayments());
+        await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", "11 5555-1234", "cliente@mercadoya.local", (1, 1)), CancellationToken.None);
+
+        var r = await svc.PlaceAsync("user-1", "key-1", WithDelivery(method, address, phone, email, (1, 1)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.Null(r.Order);
+        Assert.Single(orders.Saved);
+        Assert.Equal(1, stock.Reserves);
     }
 
     [Fact]

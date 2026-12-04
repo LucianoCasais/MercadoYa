@@ -62,7 +62,8 @@ public class CheckoutAsyncTests
     private static readonly ProductInfo Yerba = new(1, "Yerba mate 1 kg", 480000, true);
     private static readonly ProductInfo Cafe = new(2, "Cafe molido 250 g", 520000, true);
 
-    private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) => new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList());
+    private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) =>
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), "Retiro", null, OrderSamples.Phone, OrderSamples.Email);
 
     private static CheckoutService Build(InMemoryOrders orders, CountingStock stock, CountingPayments pay, IOrderPublisher? publisher, CheckoutMode mode) =>
         new(new StubProducts(Yerba, Cafe), stock, pay, orders, NullLogger<CheckoutService>.Instance, publisher, new CheckoutOptions(mode));

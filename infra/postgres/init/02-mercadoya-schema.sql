@@ -84,16 +84,27 @@ CREATE TABLE pedidos."Order" (
   "BuyerName"      varchar(150) NOT NULL DEFAULT '',      -- nombre de quien compra, copiado del token al comprar
   "Status"         varchar(12) NOT NULL CHECK ("Status" IN ('Pendiente','Confirmado','Rechazado','Entregado','Cancelado')),
   "Reason"         varchar(20) CHECK ("Reason" IN ('SinStock','StockNoDisponible','PagoFallido','PagoNoDisponible','BrokerNoDisponible','Vencido')),
-  "TotalCents"     bigint NOT NULL CHECK ("TotalCents" >= 0),
+  "TotalCents"     bigint NOT NULL CHECK ("TotalCents" > 0),   -- un pedido siempre tiene productos de precio > 0, asi que su total nunca es 0
+  -- Entrega y contacto: los indica el cliente al comprar y quedan congelados con el pedido. Mismos limites y formatos que
+  -- DeliveryInfo en la API (el telefono admite digitos, espacios, guiones, parentesis y un + inicial; email: algo@dominio.ext).
+  "DeliveryMethod"  varchar(10) NOT NULL CHECK ("DeliveryMethod" IN ('Retiro','Envio')),
+  "DeliveryAddress" varchar(200) CHECK ("DeliveryAddress" IS NULL OR char_length(btrim("DeliveryAddress")) >= 5),
+  "ContactPhone"    varchar(30) NOT NULL CHECK ("ContactPhone" ~ '^\+?[0-9 ()-]+$'
+                                           AND char_length(regexp_replace("ContactPhone", '[^0-9]', '', 'g')) BETWEEN 8 AND 15),
+  "ContactEmail"    varchar(150) NOT NULL CHECK ("ContactEmail" ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
   "IdempotencyKey" varchar(100) NOT NULL,
   "CreatedAt"      timestamptz NOT NULL DEFAULT now(),
   "UpdatedAt"      timestamptz NOT NULL DEFAULT now(),
   "PublishedAt"    timestamptz NOT NULL DEFAULT now(),   -- ultima vez que se publico OrderRequested (alta o republicacion del barredor)
   UNIQUE ("UserId", "IdempotencyKey"),                   -- evita pedidos duplicados por doble clic
-  CHECK (("Status" = 'Rechazado') = ("Reason" IS NOT NULL))
+  CHECK (("Status" = 'Rechazado') = ("Reason" IS NOT NULL)),
+  CHECK (("DeliveryMethod" = 'Envio') = ("DeliveryAddress" IS NOT NULL))   -- la direccion existe solo si hay envio a domicilio
 );
-CREATE INDEX ix_order_user   ON pedidos."Order" ("UserId", "CreatedAt" DESC);
-CREATE INDEX ix_order_status ON pedidos."Order" ("Status", "CreatedAt" DESC);
+-- Listado del panel de admin: ORDER BY "CreatedAt" DESC, "Id" (los mas nuevos primero; el Id desempata para que la paginacion sea estable).
+-- Sin filtro lo sirve ix_order_createdat y con filtro por estado, ix_order_status: ambos devuelven las filas ya ordenadas, sin sort.
+-- No hay indice por usuario: ninguna consulta lista los pedidos de un usuario (se buscan por Id, o por la clave unica de idempotencia).
+CREATE INDEX ix_order_createdat ON pedidos."Order" ("CreatedAt" DESC, "Id");
+CREATE INDEX ix_order_status    ON pedidos."Order" ("Status", "CreatedAt" DESC, "Id");
 -- El barredor del worker busca solo pedidos Pendiente sin publicar hace un rato: indice parcial, chico aunque haya muchos pedidos.
 CREATE INDEX ix_order_pending ON pedidos."Order" ("PublishedAt") WHERE "Status" = 'Pendiente';
 
@@ -127,6 +138,6 @@ CREATE TABLE pedidos."OrderItem" (
   "ProductId"      integer NOT NULL,                      -- solo identificador: sin FK entre modulos
   "ProductName"    varchar(150) NOT NULL,                 -- precio y nombre congelados al comprar
   "UnitPriceCents" bigint NOT NULL CHECK ("UnitPriceCents" > 0),
-  "Quantity"       integer NOT NULL CHECK ("Quantity" > 0),
+  "Quantity"       integer NOT NULL CHECK ("Quantity" BETWEEN 1 AND 99),   -- 99 = CheckoutService.MaxQuantityPerLine (un test controla que no se separen)
   PRIMARY KEY ("OrderId", "ProductId")
 );

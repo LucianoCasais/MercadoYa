@@ -4,7 +4,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AdminOrderSummary, AdminOrdersApi, AdminTargetStatus, OrderStatusChange } from '../core/admin-orders.api';
-import { Order, OrderStatus } from '../core/orders.api';
+import { Order, OrderStatus, deliveryLabel } from '../core/orders.api';
 import { Paged } from '../core/products.api';
 import { readProblem } from '../core/problem';
 import { MoneyPipe } from '../shared/money.pipe';
@@ -33,6 +33,7 @@ export class AdminOrdersPage implements OnInit {
   private readonly router = inject(Router);
 
   protected readonly statuses = STATUSES;
+  protected readonly label = deliveryLabel;
   protected status: OrderStatus | '' = '';
   protected readonly page = signal(1);
   protected readonly result = signal<Paged<AdminOrderSummary> | null>(null);

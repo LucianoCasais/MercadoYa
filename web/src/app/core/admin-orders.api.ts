@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { CONFIG } from './config';
-import { Order, OrderStatus } from './orders.api';
+import { DeliveryMethod, Order, OrderStatus } from './orders.api';
 import { Paged } from './products.api';
 
 /** Fila del listado de pedidos del admin (sin los items: el detalle se pide aparte). */
@@ -15,6 +15,8 @@ export interface AdminOrderSummary {
   createdAt: string;
   updatedAt: string;
   itemCount: number;
+  /** Retiro o Envio: la direccion y el contacto estan en el detalle del pedido. */
+  deliveryMethod: DeliveryMethod;
 }
 
 /**

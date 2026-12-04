@@ -77,14 +77,14 @@ Al hacer clic en el nombre de un producto se abre su detalle: precio, descripci�
 
 ### 3.4 Comprar: el checkout en 5 pasos
 
-La barra de avance muestra: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
+La barra de avance muestra: **Revisar carrito → Datos del comprador y de entrega → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
 
 | Paso | Qué hacer |
 |---|---|
 | 1. Revisar carrito | Es la pantalla del carrito (3.3): comprobar productos, cantidades y total, y apretar **Continuar** |
-| 2. Datos del comprador | Se muestran el nombre, el correo y el usuario con los que iniciaste sesión. No hay que escribir nada |
+| 2. Datos del comprador y de entrega | Se muestran tu nombre y usuario. Hay que completar: **forma de entrega** (*Retiro en el local* o *Envío a domicilio*), la **dirección de entrega** (solo si elegís envío: de 5 a 200 caracteres), un **teléfono de contacto** (de 8 a 15 dígitos; se admiten espacios, guiones, paréntesis y un + inicial) y un **email de contacto** (se propone el de tu cuenta, pero lo podés cambiar). Los campos con error se marcan en rojo con el motivo y **Siguiente** no avanza hasta corregirlos. Si el pedido es rechazado y volvés al carrito para reintentarlo, los datos que cargaste siguen ahí, incluso si cambiás de productos; se pierden si vaciás el carrito o recargás la página |
 | 3. Pago | "Pago simulado. No se cobra dinero real ni se piden datos de tarjeta." |
-| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …". Apretá **Confirmar compra** |
+| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra** |
 | 5. Seguimiento | Se abre solo con el estado del pedido (ver 3.5) |
 
 Se puede ir hacia atrás en cualquier paso con **Atrás** (desde el paso 2 vuelve al carrito). Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
@@ -191,7 +191,7 @@ Los errores se marcan en cada campo ("Revisá los datos marcados"). Al terminar,
 La lista muestra el pedido (los primeros 8 caracteres de su identificador), el comprador, la fecha, el total y el estado, con paginación.
 
 - **Filtrar:** el selector **Estado** permite ver Todos o solo Pendiente, Confirmado, Rechazado, Entregado o Cancelado. **Actualizar** vuelve a consultar.
-- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.). Debajo de los productos está el **Historial de estados**: una fila por cada cambio del pedido, con la fecha y hora, el cambio ("Pendiente → Confirmado"; el primero es "Alta del pedido"), el motivo (si fue un rechazo, la causa; si un administrador canceló, lo que escribió) y **quién** lo hizo: el cliente, un administrador (con su nombre) o el sistema (`SAGA (worker)` o `Checkout (API)`). Si cancelás o marcás un pedido como entregado, tu cambio aparece en el historial con tu nombre; si pasás el cursor sobre el nombre se ve el identificador de usuario.
+- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.). Debajo de los productos está **Entrega y contacto** (forma de entrega, dirección si es envío, teléfono y email que dejó el cliente; la lista también muestra la forma de entrega de cada pedido) y después el **Historial de estados**: una fila por cada cambio del pedido, con la fecha y hora, el cambio ("Pendiente → Confirmado"; el primero es "Alta del pedido"), el motivo (si fue un rechazo, la causa; si un administrador canceló, lo que escribió) y **quién** lo hizo: el cliente, un administrador (con su nombre) o el sistema (`SAGA (worker)` o `Checkout (API)`). Si cancelás o marcás un pedido como entregado, tu cambio aparece en el historial con tu nombre; si pasás el cursor sobre el nombre se ve el identificador de usuario.
 - **Cambiar el estado:** solo los pedidos **Confirmados** tienen botones de acción:
   - **Marcar entregado:** el pedido pasa a Entregado.
   - **Cancelar:** abre un formulario donde **hay que escribir el motivo** (de 3 a 200 caracteres; el botón **Confirmar cancelación** no se habilita antes). Al confirmar, el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**; el motivo queda en el historial. No se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.

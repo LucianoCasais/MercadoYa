@@ -13,6 +13,7 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/consistencia-eventual.md`](docs/consistencia-eventual.md) | Qué es consistente, la zona de consistencia eventual y sus garantías |
 | [`docs/mensajeria.md`](docs/mensajeria.md) | RabbitMQ: topología, mensaje, reintentos y cola de mensajes muertos |
 | [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
+| [`docs/pedidos-er.md`](docs/pedidos-er.md) | ER del esquema `pedidos`: tablas, restricciones, y qué consulta usa cada índice |
 | [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
 | [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
 | [`docs/componentes-spof-cap.md`](docs/componentes-spof-cap.md) | Tabla de componentes del despliegue, puntos únicos de falla (probados) y análisis CAP |
@@ -64,7 +65,7 @@ El checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el
 ```bash
 docker compose ps                                  # postgres, keycloak, rabbitmq, api y payments en (healthy); worker y web en Up
 curl http://localhost:5001/health/ready            # {"status":"Healthy", ...}
-python tests/e2e/checklist_e2e.py                  # 33 comprobaciones de punta a punta (deja datos de prueba)
+python tests/e2e/checklist_e2e.py                  # 36 comprobaciones de punta a punta (deja datos de prueba)
 python tests/e2e/verificar_permisos.py             # 401/403 en todos los endpoints de admin (no modifica datos)
 ```
 
@@ -163,7 +164,7 @@ Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orde
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
 | `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los pedidos Pendiente y los vence a los 15 min; 2 réplicas en Docker | Listo |
 | `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (545 tests; el 95,4 % de cobertura sin el código generado se midió con los 518 anteriores) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (643 tests; el 95,4 % de cobertura sin el código generado se midió con los 518 anteriores) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

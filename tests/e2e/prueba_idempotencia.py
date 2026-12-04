@@ -46,7 +46,8 @@ def login():
 
 
 def post_order(token, key, items):
-    body = json.dumps({"items": [{"productId": p, "quantity": q} for p, q in items]}).encode()
+    body = json.dumps({"items": [{"productId": p, "quantity": q} for p, q in items], "deliveryMethod": "Retiro",
+                       "contactPhone": "11 5555-1234", "contactEmail": "cliente@mercadoya.local"}).encode()
     req = urllib.request.Request(API + "/api/v1/orders", data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {token}", "Idempotency-Key": key})
     try:

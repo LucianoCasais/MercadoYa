@@ -1,6 +1,6 @@
 """Checklist E2E de MercadoYa contra el sistema levantado con `docker compose up -d --build`.
 
-Recorre los 15 puntos de docs/verificacion.md (33 comprobaciones) por la API y la base, iniciando sesion igual que la web
+Recorre los 15 puntos de docs/verificacion.md (36 comprobaciones) por la API y la base, iniciando sesion igual que la web
 (Authorization Code + PKCE con redirect a http://localhost:3000). Solo usa la biblioteca estandar de Python 3.
 
     python tests/e2e/checklist_e2e.py
@@ -17,6 +17,8 @@ API, WEB = "http://localhost:5001", "http://localhost:3000"
 KC = "http://localhost:8081/realms/mercadoya/protocol/openid-connect"
 USERS = {"cliente": ("cliente@mercadoya.local", "Cliente123!"), "admin": ("admin@mercadoya.local", "Admin123!")}
 RESULTS = []
+# Datos de entrega y contacto: son obligatorios en todo pedido.
+ENTREGA = {"deliveryMethod": "Retiro", "contactPhone": "11 5555-1234", "contactEmail": "cliente@mercadoya.local"}
 
 
 def check(n, desc, ok, detail=""):
@@ -86,7 +88,7 @@ def stock(pid):
 def buy(items, cid=None):
     h = {"Idempotency-Key": uuid.uuid4().hex}
     if cid: h["X-Correlation-Id"] = cid
-    return call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": p, "quantity": q} for p, q in items]}, h)
+    return call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": p, "quantity": q} for p, q in items], **ENTREGA}, h)
 
 
 def wait_final(order_id, timeout=45):
@@ -157,6 +159,11 @@ check("3b", "Compra normal: 202 Pendiente y despues Confirmado", s == 202 and o[
 check("3c", "La respuesta devuelve el X-Correlation-Id enviado", h.get("X-Correlation-Id") == cid, h.get("X-Correlation-Id"))
 check("3d", "El stock baja 1", stock(P_NORMAL) == before - 1, f"{before} -> {stock(P_NORMAL)}")
 order_ok = o["id"]
+check("3e", "El pedido guarda la forma de entrega y el contacto indicados", final.get("deliveryMethod") == "Retiro" and final.get("contactPhone") == ENTREGA["contactPhone"]
+      and final.get("contactEmail") == ENTREGA["contactEmail"] and final.get("deliveryAddress") is None, f"{final.get('deliveryMethod')} / {final.get('contactPhone')} / {final.get('contactEmail')}")
+stock_before = stock(P_NORMAL)
+sin_entrega = call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": P_NORMAL, "quantity": 1}]}, {"Idempotency-Key": uuid.uuid4().hex})
+check("3f", "Comprar sin datos de entrega se rechaza (400) y no mueve el stock", sin_entrega[0] == 400 and stock(P_NORMAL) == stock_before, f"{sin_entrega[0]}; {(sin_entrega[1] or {}).get('detail') if isinstance(sin_entrega[1], dict) else ''}")
 
 # ---------------------------------------------------------------- 4. cliente en /admin
 codes = [call("GET", p, "cliente")[0] for p in ("/api/v1/admin/products", "/api/v1/admin/orders")]
@@ -175,6 +182,11 @@ s, orders, _, _ = call("GET", "/api/v1/admin/orders?pageSize=50", "admin")
 by_id = {x["id"]: x for x in orders["items"]}
 check("6", "El admin ve los pedidos con su estado", by_id.get(order_ok, {}).get("status") == "Confirmado" and by_id.get(order_rejected, {}).get("status") == "Rechazado",
       f"{len(orders['items'])} pedidos; {by_id.get(order_ok, {}).get('status')} / {by_id.get(order_rejected, {}).get('status')}")
+
+_, det_ok, _, _ = call("GET", f"/api/v1/admin/orders/{order_ok}", "admin")
+check("6b", "El admin ve en el pedido la forma de entrega, el telefono y el email (y el listado, la forma de entrega)",
+      det_ok.get("contactEmail") == ENTREGA["contactEmail"] and det_ok.get("contactPhone") == ENTREGA["contactPhone"] and by_id.get(order_ok, {}).get("deliveryMethod") == "Retiro",
+      f"{det_ok.get('deliveryMethod')} / {det_ok.get('contactPhone')} / {det_ok.get('contactEmail')}")
 
 # ---------------------------------------------------------------- 7. ABM
 p = create_product("Alta checklist", 250000, 3)

@@ -58,7 +58,7 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
 
     private async Task<Order> NewPendingOrderAsync(int productId, int quantity = 1)
     {
-        var order = new Order { UserId = "u-ultimo-stock", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 100000L * quantity };
+        var order = new Order { UserId = "u-ultimo-stock", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 100000L * quantity }.WithContact();
         order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = productId, ProductName = "Producto de prueba", UnitPriceCents = 100000, Quantity = quantity });
         await using var db = NewPedidosDb();
         Assert.True(await new EfOrderRepository(db).TryAddAsync(order, Ct));

@@ -576,7 +576,8 @@
                   "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
                   "const o = pm.response.json();",
                   "pm.test(\"Nace Pendiente\", () => pm.expect(o.status).to.eql(\"Pendiente\"));",
-                  "pm.collectionVariables.set(\"orderId\", o.id);"
+                  "pm.collectionVariables.set(\"orderId\", o.id);",
+                  "pm.test(\"Guarda la forma de entrega y el contacto\", () => { pm.expect(o.deliveryMethod).to.eql(\"Retiro\"); pm.expect(o.contactPhone).to.eql(\"11 5555-1234\"); pm.expect(o.contactEmail).to.eql(\"cliente@mercadoya.local\"); });"
                 ]
               }
             }
@@ -611,7 +612,7 @@
             "description": "Checkout asíncrono: responde 202 con el pedido Pendiente; el worker lo confirma o rechaza en unos segundos. La `Idempotency-Key` evita duplicar la compra si se repite el pedido. El `X-Correlation-Id` aparece en los logs de api, worker y payments.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -660,7 +661,7 @@
             "description": "Misma `Idempotency-Key`: devuelve el mismo pedido (200) y no crea otro.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -709,7 +710,7 @@
             "description": "Corre despues de `Crear pedido` y de `Repetir el mismo pedido`: usa la MISMA `Idempotency-Key` pero con otra cantidad. Responde 409 (la clave ya se uso para un pedido con otro contenido) y no crea ni devuelve ningun pedido.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 2\n    }\n  ]\n}",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 2\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -790,6 +791,55 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"items\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pedido sin datos de entrega (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Pide la forma de entrega\", () => pm.expect(pm.response.json().detail).to.include(\"forma de entrega\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "Todo pedido necesita forma de entrega (`deliveryMethod`: Retiro o Envio), `contactPhone` y `contactEmail`; con Envio, también `deliveryAddress`. Sin ellos responde 400 y no se crea nada.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

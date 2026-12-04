@@ -11,15 +11,45 @@
     <div class="card form">
       @switch (step()) {
         @case (2) {
-          <h2>2. Datos del comprador</h2>
+          <h2>2. Datos del comprador y de entrega</h2>
           <p class="muted">Comprás con la cuenta con la que iniciaste sesión.</p>
           <dl>
             <dt>Nombre</dt><dd>{{ auth.fullName() || auth.username() }}</dd>
-            @if (auth.email()) {
-              <dt>Email</dt><dd>{{ auth.email() }}</dd>
-            }
             <dt>Usuario</dt><dd>{{ auth.username() }}</dd>
           </dl>
+
+          <form class="f" [formGroup]="form" (ngSubmit)="go(1)" novalidate>
+            <fieldset class="opts">
+              <legend>Forma de entrega *</legend>
+              <label class="opt"><input type="radio" formControlName="deliveryMethod" value="Retiro" /> {{ label('Retiro') }}</label>
+              <label class="opt"><input type="radio" formControlName="deliveryMethod" value="Envio" /> {{ label('Envio') }}</label>
+            </fieldset>
+
+            @if (isShipping) {
+              <div class="fld">
+                <label for="deliveryAddress">Dirección de entrega *</label>
+                <input id="deliveryAddress" formControlName="deliveryAddress" autocomplete="street-address" [maxlength]="limits.addressMax"
+                  placeholder="Calle, número, piso y localidad" [attr.aria-invalid]="invalid('deliveryAddress')" aria-describedby="deliveryAddress-e" />
+                <span class="err" id="deliveryAddress-e">{{ msg('deliveryAddress') }}</span>
+              </div>
+            } @else {
+              <p class="muted">Retirás tu pedido en el local, sin dirección de entrega.</p>
+            }
+
+            <div class="fld">
+              <label for="contactPhone">Teléfono de contacto *</label>
+              <input id="contactPhone" type="tel" formControlName="contactPhone" autocomplete="tel" inputmode="tel" [maxlength]="limits.phoneMax"
+                placeholder="Por ejemplo: 11 5555-1234" [attr.aria-invalid]="invalid('contactPhone')" aria-describedby="contactPhone-e" />
+              <span class="err" id="contactPhone-e">{{ msg('contactPhone') }}</span>
+            </div>
+
+            <div class="fld">
+              <label for="contactEmail">Email de contacto *</label>
+              <input id="contactEmail" type="email" formControlName="contactEmail" autocomplete="email" [maxlength]="limits.emailMax"
+                placeholder="nombre@dominio.com" [attr.aria-invalid]="invalid('contactEmail')" aria-describedby="contactEmail-e" />
+              <span class="err" id="contactEmail-e">{{ msg('contactEmail') }}</span>
+            </div>
+          </form>
         }
         @case (3) {
           <h2>3. Pago</h2>
@@ -29,7 +59,13 @@
         @case (4) {
           <h2>4. Confirmá tu compra</h2>
           <p>Vas a comprar <strong>{{ cart.count() }}</strong> {{ cart.count() === 1 ? 'producto' : 'productos' }} por <strong>{{ cart.totalCents() | money }}</strong>.</p>
-          <p class="muted">Comprador: {{ auth.fullName() || auth.username() }}. Pago simulado.</p>
+          <dl class="sum">
+            <dt>Comprador</dt><dd>{{ auth.fullName() || auth.username() }}</dd>
+            <dt>Entrega</dt><dd>{{ label(form.controls.deliveryMethod.value) }}@if (isShipping) { : {{ form.controls.deliveryAddress.value.trim() }} }</dd>
+            <dt>Teléfono</dt><dd>{{ form.controls.contactPhone.value.trim() }}</dd>
+            <dt>Email</dt><dd>{{ form.controls.contactEmail.value.trim() }}</dd>
+          </dl>
+          <p class="muted">Pago simulado.</p>
         }
       }
 

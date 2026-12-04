@@ -4,8 +4,10 @@ using Microsoft.Extensions.Logging;
 namespace MercadoYa.Modules.Pedidos;
 
 // ---- DTOs de la API de admin de pedidos (/api/v1/admin/orders) ----
+/// DeliveryMethod (Retiro o Envio) va en el listado para saber de un vistazo que pedidos hay que despachar; la direccion y el contacto
+/// estan en el detalle (GET /admin/orders/{id}).
 public sealed record AdminOrderSummary(Guid Id, string BuyerName, string Status, string? Reason, long TotalCents,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int ItemCount);
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int ItemCount, string DeliveryMethod);
 public sealed record AdminOrderPage(IReadOnlyList<AdminOrderSummary> Items, int Page, int PageSize, int Total);
 /// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado". Note es el motivo: obligatorio al cancelar (3 a 200
 /// caracteres) y opcional al marcar como entregado.
@@ -80,7 +82,7 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
 
         var (items, total) = await orders.ListAsync(filter, page, pageSize, ct);
         var summaries = items.Select(o => new AdminOrderSummary(o.Id, o.BuyerName, o.Status.ToString(), o.Reason?.ToString(),
-            o.TotalCents, o.CreatedAt, o.UpdatedAt, o.Items.Count)).ToList();
+            o.TotalCents, o.CreatedAt, o.UpdatedAt, o.Items.Count, o.DeliveryMethod.ToString())).ToList();
         return (new AdminOrderPage(summaries, page, pageSize, total), null);
     }
 

@@ -5,9 +5,13 @@ namespace MercadoYa.Modules.Pedidos;
 
 // ---- DTOs de la API (POST /api/v1/orders) ----
 public sealed record OrderLineRequest(int ProductId, int Quantity);
-public sealed record CreateOrderRequest(IReadOnlyList<OrderLineRequest>? Items);
+/// DeliveryMethod es "Retiro" (en el local) o "Envio" (a domicilio). DeliveryAddress solo se usa con Envio. Telefono y email de contacto
+/// son siempre obligatorios.
+public sealed record CreateOrderRequest(IReadOnlyList<OrderLineRequest>? Items, string? DeliveryMethod = null, string? DeliveryAddress = null,
+    string? ContactPhone = null, string? ContactEmail = null);
 public sealed record OrderLineResponse(int ProductId, string ProductName, long UnitPriceCents, int Quantity);
-public sealed record OrderResponse(Guid Id, string Status, string? Reason, long TotalCents, DateTimeOffset CreatedAt, IReadOnlyList<OrderLineResponse> Items, string BuyerName = "");
+public sealed record OrderResponse(Guid Id, string Status, string? Reason, long TotalCents, DateTimeOffset CreatedAt, IReadOnlyList<OrderLineResponse> Items, string BuyerName,
+    string DeliveryMethod, string? DeliveryAddress, string ContactPhone, string ContactEmail);
 
 // ---- Puertos: el modulo Pedidos no conoce a Catalogo, Inventario ni Payments, solo estas interfaces. ----
 public sealed record ProductInfo(int Id, string Name, long PriceCents, bool Active);
@@ -92,10 +96,12 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
 
         var lines = Normalize(request?.Items, out var error);
         if (lines is null) return PlaceOrderResult.Fail(error!);
+        var delivery = DeliveryInfo.Parse(request?.DeliveryMethod, request?.DeliveryAddress, request?.ContactPhone, request?.ContactEmail, out var deliveryError);
+        if (delivery is null) return PlaceOrderResult.Fail(deliveryError!);
 
         // Reintento de una request ya procesada (doble clic, reintento de red): se devuelve el mismo pedido.
         var existing = await orders.FindByKeyAsync(userId, key, ct);
-        if (existing is not null) return Replay(existing, lines);
+        if (existing is not null) return Replay(existing, lines, delivery);
 
         var found = await products.GetAsync(lines.Select(l => l.ProductId).ToArray(), ct);
         foreach (var l in lines)
@@ -103,6 +109,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
                 return PlaceOrderResult.Fail($"El producto {l.ProductId} no existe o no esta disponible.");
 
         var order = new Order { UserId = userId, IdempotencyKey = key, BuyerName = BuyerInfo.Clean(buyerName) };
+        order.SetDelivery(delivery);
         foreach (var l in lines)
         {
             var p = found[l.ProductId];
@@ -115,7 +122,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             // Dos requests simultaneas con la misma clave: gano la otra.
             existing = await orders.FindByKeyAsync(userId, key, ct);
-            return existing is null ? PlaceOrderResult.Fail("No se pudo registrar el pedido.") : Replay(existing, lines);
+            return existing is null ? PlaceOrderResult.Fail("No se pudo registrar el pedido.") : Replay(existing, lines, delivery);
         }
 
         if (options?.Mode == CheckoutMode.Async) return await PublishAsync(order, correlationId, ct);
@@ -153,10 +160,11 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     }
 
     /// Reintento con una clave ya usada: si el carrito es el mismo se devuelve el pedido existente; si es otro, la clave se reutilizo
-    /// por error y devolver aquel pedido haria creer que se compro lo nuevo. Se compara producto y cantidad (precios y nombres no).
-    private static PlaceOrderResult Replay(Order existing, IReadOnlyList<OrderLineRequest> lines)
+    /// por error y devolver aquel pedido haria creer que se compro lo nuevo. Se compara producto y cantidad (precios y nombres no) y
+    /// los datos de entrega y contacto: la misma compra con otra direccion tambien es otro pedido.
+    private static PlaceOrderResult Replay(Order existing, IReadOnlyList<OrderLineRequest> lines, DeliveryInfo delivery)
     {
-        var same = existing.Items.Count == lines.Count
+        var same = existing.Items.Count == lines.Count && delivery.Matches(existing)
             && existing.Items.OrderBy(i => i.ProductId).Zip(lines, (i, l) => i.ProductId == l.ProductId && i.Quantity == l.Quantity).All(x => x);
         return same ? new PlaceOrderResult(ToResponse(existing), null, true) : PlaceOrderResult.Reused();
     }
@@ -207,7 +215,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     public static OrderResponse ToResponse(Order o) => new(
         o.Id, o.Status.ToString(), o.Reason?.ToString(), o.TotalCents, o.CreatedAt,
         o.Items.OrderBy(i => i.ProductId).Select(i => new OrderLineResponse(i.ProductId, i.ProductName, i.UnitPriceCents, i.Quantity)).ToList(),
-        o.BuyerName);
+        o.BuyerName, o.DeliveryMethod.ToString(), o.DeliveryAddress, o.ContactPhone, o.ContactEmail);
 
     private async Task<StockReserveOutcome> ReserveAsync(Order order, IReadOnlyList<OrderLineRequest> lines, CancellationToken ct)
     {

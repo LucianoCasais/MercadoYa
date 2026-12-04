@@ -3,7 +3,8 @@ import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CartService } from '../core/cart.service';
-import { Order, OrdersApi } from '../core/orders.api';
+import { CheckoutDraft } from '../core/checkout-draft';
+import { Order, OrdersApi, deliveryLabel } from '../core/orders.api';
 import { CheckoutSteps } from '../shared/checkout-steps';
 import { MoneyPipe } from '../shared/money.pipe';
 
@@ -37,9 +38,11 @@ const MAX_POLL_FAILURES = 3;
 export class OrderPage {
   private readonly api = inject(OrdersApi);
   private readonly cart = inject(CartService);
+  private readonly draft = inject(CheckoutDraft);
 
   readonly id = input.required<string>();
 
+  protected readonly label = deliveryLabel;
   protected readonly order = signal<Order | null>(null);
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
@@ -116,7 +119,11 @@ export class OrderPage {
         }
         this.waiting.set(false);
         this.gaveUp.set(false);
-        if (o.status === 'Rechazado' && this.sawPending) this.restoreCart(o);
+        // El carrito se vacio al aceptarse el pedido: se restaura si vimos el rechazo en vivo o si este es el pedido recien enviado
+        // (el rechazo puede estar resuelto antes de la primera consulta). Un pedido viejo abierto desde un enlace no toca el carrito.
+        if (o.status === 'Rechazado' && (this.sawPending || this.draft.wasPlaced(o.id))) this.restoreCart(o);
+        // Compra terminada (Confirmado, Entregado o Cancelado): los datos de entrega ya no hacen falta. Si fue Rechazado se conservan para reintentar.
+        if (o.status !== 'Rechazado') this.draft.clear();
       },
       error: (e: HttpErrorResponse) => {
         const transient = e.status === 0 || e.status >= 500;
@@ -139,5 +146,6 @@ export class OrderPage {
   private restoreCart(o: Order): void {
     this.sawPending = false;
     this.cart.restore(o.items);
+    this.draft.arm();   // los datos de entrega se ofrecen para reintentar
   }
 }

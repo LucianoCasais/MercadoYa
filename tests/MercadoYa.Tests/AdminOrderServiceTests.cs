@@ -294,6 +294,26 @@ public class AdminOrderServiceTests
         Assert.Equal(OrderStatus.Confirmado, o.Status);
     }
 
+    // ---- entrega y contacto ----
+    [Fact]
+    public async Task El_listado_indica_la_forma_de_entrega_y_el_detalle_trae_la_direccion_y_el_contacto()
+    {
+        var envio = NewOrder(); envio.SetDelivery(OrderSamples.Shipping);
+        var retiro = NewOrder(); retiro.SetDelivery(OrderSamples.Pickup);
+        var svc = Svc(new InMemoryAdminOrders(envio, retiro), new ScriptedStock());
+
+        var (page, _) = await svc.ListAsync(null, 1, 20, default);
+        Assert.Equal("Envio", page!.Items.Single(i => i.Id == envio.Id).DeliveryMethod);
+        Assert.Equal("Retiro", page.Items.Single(i => i.Id == retiro.Id).DeliveryMethod);
+
+        var detalle = await svc.GetAsync(envio.Id, default);
+        Assert.Equal("Envio", detalle!.DeliveryMethod);
+        Assert.Equal(OrderSamples.Address, detalle.DeliveryAddress);
+        Assert.Equal(OrderSamples.Phone, detalle.ContactPhone);
+        Assert.Equal(OrderSamples.Email, detalle.ContactEmail);
+        Assert.Null((await svc.GetAsync(retiro.Id, default))!.DeliveryAddress);   // el retiro no tiene direccion
+    }
+
     // ---- motivo de la cancelacion ----
     [Theory]
     [InlineData(null)]

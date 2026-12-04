@@ -25,7 +25,7 @@ Comprar en MercadoYa involucra tres recursos que viven en lugares distintos: el 
 
 | Paso | Acción | Compensación | Idempotencia |
 |---|---|---|---|
-| 1 | Crear el pedido en estado Pendiente y publicar `OrderRequested` | Marcar el pedido Rechazado | Header `Idempotency-Key` (índice único por usuario y clave) |
+| 1 | Validar los datos de entrega y contacto (400 si faltan o son inválidos), crear el pedido en estado Pendiente y publicar `OrderRequested` | Marcar el pedido Rechazado | Header `Idempotency-Key` (índice único por usuario y clave) |
 | 2 | Reservar stock (todos los ítems en una sola transacción) | Liberar la reserva | `StockReservation` única por `orderId` y producto: repetir devuelve 200 sin descontar de nuevo |
 | 3 | Cobrar por gRPC (**punto de no retorno**) | Ninguna si el cobro se rechazó. Si el resultado del cobro se perdió (`PagoNoDisponible`) o el pedido se rechazó mientras otro worker cobraba, se pide la devolución (`RefundOrder`): ver 5.3 | `PaymentRecord` único por `orderId`: repetir devuelve el mismo resultado |
 | 4 | Confirmar el pedido | — | La actualización de estado solo aplica si el pedido sigue Pendiente |
@@ -133,6 +133,10 @@ Cada cambio de estado queda en el historial del pedido (sección 5.2). La cancel
 **Cancelar exige un motivo.** El admin escribe por qué cancela (3 a 200 caracteres; el panel lo pide en un formulario y la API responde 400 sin él). Queda en el historial junto con el nombre y el `sub` de Keycloak de quien lo hizo, y la tabla lo exige con un `CHECK`: no se puede cancelar un pedido sin decir por qué.
 
 **Por qué el admin no puede cancelar un pedido Pendiente.** Es una decisión de diseño, no un olvido. Un pedido Pendiente está en manos de la SAGA y lo resuelve solo en segundos (o lo vence a los 15 minutos, sección 5.1). Si el admin lo cancelara a mano mientras el worker lo procesa, habría dos escritores sobre el mismo pedido: el worker podría reservar y cobrar un pedido ya cancelado, y habría que resolver esa carrera con compensaciones extra. Con la regla actual (solo se cancela lo Confirmado) cada estado tiene un único dueño: la SAGA decide hasta Confirmado o Rechazado, y el admin decide después.
+
+### Datos de entrega y contacto
+
+Todo pedido guarda cómo se entrega y cómo contactar al cliente: `DeliveryMethod` (`Retiro` en el local o `Envio` a domicilio), `DeliveryAddress` (obligatoria solo con `Envio`), `ContactPhone` (8 a 15 dígitos) y `ContactEmail`. La API los valida **antes** de reservar stock o cobrar (si faltan o son inválidos responde 400 y no se toca nada), la tabla `pedidos."Order"` los vuelve a exigir con restricciones `CHECK` (una fila inválida no entra ni por SQL directo) y la web aplica las mismas reglas en el paso 2 del checkout. Los datos forman parte de lo que identifica una compra repetida: la misma `Idempotency-Key` con otro carrito **o con otros datos de entrega** responde 409. El pedido los conserva aunque quede Rechazado, y el administrador los ve en el detalle del pedido para poder entregarlo o avisar al cliente.
 
 ### 5.1 Pedidos que se quedan Pendiente
 
@@ -310,4 +314,5 @@ Escenarios para probar la SAGA. Para cada tipo de falla, cómo ejecutarlo a mano
 11. Comprar y mirar la reserva (`SELECT "Status" FROM catalogo."StockReservation"`): queda `Confirmada`. Cancelar el pedido desde el panel: la reserva pasa a `Liberada` y el stock vuelve.
 12. Abrir el detalle de un pedido en el panel de admin: el historial muestra el alta, el cambio de la SAGA y el del admin, cada uno con quién lo hizo y, si se canceló, el motivo.
 13. Dos administradores cancelan (o uno entrega y otro cancela) el mismo pedido a la vez: gana uno, el otro recibe 409 y el cobro se devuelve una sola vez.
-14. Repetir `POST /orders` con la misma `Idempotency-Key` y otro carrito: responde 409 y no crea ni devuelve ningún pedido.
+14. Repetir `POST /orders` con la misma `Idempotency-Key` y otro carrito (o otros datos de entrega): responde 409 y no crea ni devuelve ningún pedido.
+15. `POST /orders` sin forma de entrega, teléfono o email (o con `Envio` y sin dirección): responde 400 y no se reserva ni cobra nada.

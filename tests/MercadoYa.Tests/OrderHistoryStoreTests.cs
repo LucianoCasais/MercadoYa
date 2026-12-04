@@ -20,7 +20,7 @@ public sealed class OrderHistoryStoreTests(PostgresFixture pg)
     /// Un pedido Pendiente creado como lo hace el checkout: con la primera fila del historial.
     private async Task<Guid> NewOrderAsync(string buyer = "Ana Gomez")
     {
-        var order = new Order { UserId = "u-hist", BuyerName = buyer, IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000 };
+        var order = new Order { UserId = "u-hist", BuyerName = buyer, IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000 }.WithContact();
         order.RecordCreation(OrderActor.Cliente(buyer, "sub-cliente"));
         await using var db = NewDb();
         Assert.True(await new EfOrderRepository(db).TryAddAsync(order, Ct));

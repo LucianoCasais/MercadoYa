@@ -19,6 +19,10 @@ public sealed class PedidosDbContext(DbContextOptions<PedidosDbContext> options)
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
             e.Property(x => x.Reason).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.BuyerName).HasMaxLength(BuyerInfo.MaxLength);
+            e.Property(x => x.DeliveryMethod).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.DeliveryAddress).HasMaxLength(DeliveryInfo.MaxAddressLength);
+            e.Property(x => x.ContactPhone).HasMaxLength(DeliveryInfo.MaxPhoneLength);
+            e.Property(x => x.ContactEmail).HasMaxLength(DeliveryInfo.MaxEmailLength);
             e.HasIndex(x => new { x.UserId, x.IdempotencyKey }).IsUnique();
             e.HasMany(x => x.Items).WithOne().HasForeignKey(i => i.OrderId);
             e.HasMany(x => x.History).WithOne().HasForeignKey(h => h.OrderId);

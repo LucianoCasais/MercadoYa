@@ -32,7 +32,7 @@
   <div class="card tw">
     <table>
       <thead>
-        <tr><th>Pedido</th><th>Comprador</th><th>Fecha</th><th class="num">Total</th><th>Estado</th><th>Acciones</th></tr>
+        <tr><th>Pedido</th><th>Comprador</th><th>Fecha</th><th>Entrega</th><th class="num">Total</th><th>Estado</th><th>Acciones</th></tr>
       </thead>
       <tbody>
         @for (o of result()!.items; track o.id) {
@@ -40,6 +40,7 @@
             <td><code>{{ shortId(o.id) }}</code></td>
             <td>{{ o.buyerName || '—' }}</td>
             <td class="muted">{{ o.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+            <td>{{ label(o.deliveryMethod) }}</td>
             <td class="num">{{ o.totalCents | money }}</td>
             <td><span class="tag" [class]="'tag t-' + o.status.toLowerCase()">{{ o.status }}</span></td>
             <td class="acts">
@@ -54,7 +55,7 @@
           </tr>
           @if (cancelingId() === o.id) {
             <tr class="cancel-row">
-              <td colspan="6">
+              <td colspan="7">
                 <form class="cancel-box" (ngSubmit)="confirmCancel(o)">
                   <label [for]="'nota-' + o.id">Motivo de la cancelación (queda en el historial del pedido)</label>
                   <textarea [id]="'nota-' + o.id" name="nota" rows="2" [maxlength]="noteMax" [(ngModel)]="cancelNote" required
@@ -70,7 +71,7 @@
           }
           @if (openId() === o.id) {
             <tr class="det">
-              <td colspan="6">
+              <td colspan="7">
                 @if (detailError()) {
                   <p class="err" role="alert">{{ detailError() }}</p>
                 } @else if (!detail()) {
@@ -96,6 +97,11 @@
                     </tbody>
                     <tfoot><tr><td colspan="3">Total</td><td class="num">{{ detail()!.totalCents | money }}</td></tr></tfoot>
                   </table>
+                  <h3 class="hist-title">Entrega y contacto</h3>
+                  <p class="meta">
+                    {{ label(detail()!.deliveryMethod) }}@if (detail()!.deliveryMethod === 'Envio' && detail()!.deliveryAddress) { : {{ detail()!.deliveryAddress }} }<br />
+                    Tel. {{ detail()!.contactPhone }} · {{ detail()!.contactEmail }}
+                  </p>
                   <h3 class="hist-title">Historial de estados</h3>
                   @if (historyError()) {
                     <p class="err" role="alert">{{ historyError() }}</p>
