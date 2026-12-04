@@ -205,8 +205,10 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
     /// movimientos posteriores. Todo sale de una sola consulta, asi stock y movimientos son de la misma foto de la base.
     public async Task<StockHistoryDto?> HistoryAsync(int productId, int page, int pageSize, CancellationToken ct)
     {
+        // Por Id hay a lo sumo una fila: SingleOrDefault. Con FirstOrDefault, EF no ve el WHERE del SQL y avisa en el log que
+        // falta un OrderBy.
         var product = await db.Database.SqlQuery<ProductStockRow>(
-            $"""SELECT "Name", "Stock" FROM catalogo."Product" WHERE "Id" = {productId}""").FirstOrDefaultAsync(ct);
+            $"""SELECT "Name", "Stock" FROM catalogo."Product" WHERE "Id" = {productId}""").SingleOrDefaultAsync(ct);
         if (product is null) return null;
 
         var skip = (page - 1) * pageSize;
