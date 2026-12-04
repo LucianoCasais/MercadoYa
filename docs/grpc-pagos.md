@@ -71,7 +71,7 @@ Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMI
 | Operación | Puerto | Cadena | Quién la usa |
 |---|---|---|---|
 | Cobro | `IPaymentGateway` | `ResilientPaymentGateway` (Polly) → `GrpcPaymentGateway` → canal gRPC | La SAGA del worker (`OrderSagaProcessor`) |
-| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`); el vencimiento de pedidos todavía no la usa |
+| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`) y la SAGA del worker: pedido vencido, rechazo por `PagoNoDisponible` (por si el cobro se aplicó y la respuesta no llegó) y el worker que cobró un pedido que otro ya había rechazado |
 
 La devolución tiene su propio puerto porque no es parte de la compra: así los dobles de prueba del cobro no cambian. `GrpcPaymentGateway` implementa los dos.
 
@@ -88,6 +88,8 @@ La devolución tiene su propio puerto porque no es parte de la compra: así los 
    | Timeout | 5 s por intento |
 
    El canal está configurado con `ThrowOperationCanceledOnCancellation`. Así, un timeout de Polly llega como su propia excepción y no como `RpcException(Cancelled)`. Por eso se reintenta y cuenta para el breaker.
+
+   También se acota a 5 s la espera del canal entre dos intentos de reconectarse (`MaxReconnectBackoff`; la librería la deja crecer hasta 120 s). Sin ese tope, tras una caída larga de payments el canal seguía fallando con `Error connecting to subchannel` aunque payments ya estuviera arriba: el 04/12, con payments apagado unos 4 minutos, un worker rechazó por `PagoNoDisponible` un pedido hecho 42 s después de que payments volvió. Con el tope, la misma prueba dio 6 de 6 pedidos `Confirmado` a los 35 s de la vuelta y ningún error de conexión. Lo controla `GrpcPaymentGatewayCodesTests.AddGrpcPaymentGateway_limita_la_espera_para_reconectarse_a_Payments`.
 4. **Resultado de la devolución:** `REEMBOLSADO` → `Refunded`; `SIN_COBRO` → `NothingCharged`. Si payments no responde tras los reintentos, o responde un error que no se arregla reintentando, devuelve `Unavailable`: quien llama no da por cancelado el pedido y pide reintentar. Repetir la devolución es seguro.
 5. **Registro:** `AddGrpcPaymentGateway` registra los dos puertos y lo llaman el worker y la API (en el `Program.cs` de cada una). La API usa `Payments:GrpcUrl` (en Docker, `Payments__GrpcUrl` del compose) y las mismas credenciales de `orders-worker` con las que ya se llama a sí misma para el stock. Con el cliente real en la API, el modo `Sync` del checkout también cobra por gRPC y deja de usar el cobro simulado en memoria.
 6. **Dirección:** `Payments:GrpcUrl`: `http://localhost:5003` con `dotnet run` y `http://payments:8081` en Docker.
