@@ -7,7 +7,7 @@ CREATE SCHEMA IF NOT EXISTS pedidos;
 -- Busqueda "contiene" por nombre con indice de trigramas (ver ix_product_search). Extension incluida en PostgreSQL.
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- Arbol de categorias (Categoria > Subcategoria > Hoja) para el menu del catalogo. "ParentId" NULL = categoria raiz.
+-- Arbol de categorias (Categoria > Subcategoria > Hoja) para clasificar los productos. "ParentId" NULL = categoria raiz.
 -- Level: 1 raiz, 2 subcategoria, 3 hoja. La clave foranea compuesta (ParentId, ParentLevel) -> (Id, Level) obliga a que cada
 -- categoria este exactamente un nivel debajo de su padre: asi no puede haber ciclos (A -> B -> A, ni una categoria madre de si
 -- misma) ni mas de 3 niveles. MATCH FULL: o tiene padre y nivel del padre, o no tiene ninguno de los dos.
@@ -45,7 +45,8 @@ CREATE INDEX ix_product_name ON catalogo."Product" ("Name", "Id");
 -- Si cambian las cadenas de SearchText hay que cambiarlas aca (lo controla un test).
 CREATE INDEX ix_product_search ON catalogo."Product"
   USING gin (translate(lower("Name"), 'áàäâãéèëêíìïîóòöôõúùüû', 'aaaaaeeeeiiiiooooouuuu') gin_trgm_ops);
-CREATE INDEX ix_product_category ON catalogo."Product" ("CategoryId") WHERE "Active";
+-- Sin indice por "CategoryId": ninguna consulta busca productos por categoria (el acta deja fuera el filtro por categoria del
+-- catalogo) y las categorias no se borran, asi que la clave foranea tampoco lo necesita.
 
 -- Historial de stock. Quien hizo cada movimiento:
 --   Admin    alta de un producto (Inicial) y ajuste manual (Ajuste), con su usuario de Keycloak (ActorId = claim sub) y su nombre.

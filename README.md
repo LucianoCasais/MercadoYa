@@ -158,13 +158,13 @@ Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orde
 | Proyecto | Responsabilidad | Estado |
 |---|---|---|
 | `MercadoYa.Shared` | Roles, políticas, contratos del mensaje y validación JWT con Keycloak | Listo |
-| `Modules/Catalogo` | Productos y árbol de categorías; listado con búsqueda, filtro por `categoryId` (incluye descendientes), paginación y detalle públicos | Listo: lectura con caché en memoria (header `X-Cache: HIT/MISS`, se invalida con el ABM y con cada cambio de stock; TTL 60 s) y ABM admin (`/api/v1/admin/products`, baja lógica) |
+| `Modules/Catalogo` | Productos y árbol de categorías; listado con búsqueda, paginación y detalle públicos (sin filtro por categoría: el acta lo deja fuera) | Listo: lectura con caché en memoria (header `X-Cache: HIT/MISS`, se invalida con el ABM y con cada cambio de stock; TTL 60 s) y ABM admin (`/api/v1/admin/products`, baja lógica) |
 | `Modules/Inventario` | Reserva atómica e idempotente, confirmación y liberación, endpoints internos de stock, ajuste del admin (`PATCH /api/v1/admin/products/{id}/stock`) e historial de stock con quién hizo cada movimiento (`GET /api/v1/admin/products/{id}/stock/history`) | Listo |
 | `Modules/Pedidos` | Entidades, máquina de estados, checkout (Sync y Async con RabbitMQ), pedidos del cliente y del admin, SAGA con compensación y resiliencia con Polly | Listo |
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
 | `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los pedidos Pendiente y los vence a los 15 min; 2 réplicas en Docker | Listo |
 | `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (643 tests; el 95,4 % de cobertura sin el código generado se midió con los 518 anteriores) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (642 tests; 95,4 % de cobertura sin el código generado, medida el 04/12) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

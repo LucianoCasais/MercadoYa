@@ -1538,21 +1538,13 @@
     },
     "/api/v1/products": {
       "get": {
-        "description": "Productos activos, ordenados por nombre. `search` busca en el nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); `categoryId` incluye las subcategorías; `pageSize` admite hasta 50. La respuesta lleva el header `X-Cache` (HIT o MISS).",
+        "description": "Productos activos, ordenados por nombre. `search` busca en el nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); `pageSize` admite hasta 50. No se filtra por categoría (fuera del alcance del acta). La respuesta lleva el header `X-Cache` (HIT o MISS).",
         "parameters": [
           {
             "in": "query",
             "name": "search",
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "categoryId",
-            "schema": {
-              "format": "int32",
-              "type": "integer"
             }
           },
           {

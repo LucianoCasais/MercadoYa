@@ -1,7 +1,7 @@
 # MercadoYa — Diagrama general de arquitectura
 
 > **Estado:** implementado (revisado el 29/11/2026). Nació como propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega 14/12/2026, 120 h); el 29/11 se corrigió lo que cambió en la implementación (migraciones, mega menú y healthchecks).
-> **Cambios v2:** categorías jerárquicas y filtro por `categoryId`; `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
+> **Cambios v2:** categorías jerárquicas y filtro por `categoryId` (el filtro se quitó el 04/12: el acta deja fuera los filtros por categoría); `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) · [`catalogo-er.md`](./catalogo-er.md) · [`grpc-pagos.md`](./grpc-pagos.md) · [`keycloak.md`](./keycloak.md) · carpeta `contracts/` (contratos congelados el día 1).
 
 ## 1. Diagrama
@@ -40,7 +40,7 @@
 
 | Módulo | Esquema | Responsabilidad principal | Dueño |
 |---|---|---|---|
-| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, filtro por categoría (con descendientes), paginación, detalle y ABM (baja lógica). La web no usa el filtro por categoría: el acta deja fuera los filtros por categoría en el catálogo | A |
+| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, paginación, detalle y ABM (baja lógica). Sin filtro por categoría: el acta lo deja fuera del catálogo | A |
 | **Inventario** | `catalogo` | Stock, movimientos (`StockMovement`) y reservas (`StockReservation`) con operaciones atómicas e idempotentes | A |
 | **Pedidos** | `pedidos` | Creación del pedido, máquina de estados, consulta por cliente y administración | B |
 

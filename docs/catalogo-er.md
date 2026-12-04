@@ -28,7 +28,7 @@ Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `
 
 | Decisión | Por qué |
 |---|---|
-| Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. `GET /api/v1/products?categoryId=` incluye todos los descendientes (`CategoryTree.DescendantIds`). La web no filtra por categoría porque el acta lo deja fuera; la API conserva el parámetro |
+| Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. El catálogo no filtra por categoría: el acta lo deja fuera, así que la API tampoco lo ofrece (`?categoryId=` se quitó el 04/12 y hoy se ignora como cualquier parámetro desconocido). El árbol sirve para clasificar cada producto al darlo de alta en el panel |
 | `UNIQUE NULLS NOT DISTINCT (ParentId, Name)` | Evita dos categorías hermanas con el mismo nombre, también entre raíces: en un `UNIQUE` común dos `NULL` no chocan y se podrían repetir dos raíces iguales. `NULLS NOT DISTINCT` (PostgreSQL 15+) los trata como iguales |
 | Nivel de cada categoría (`Level`, `ParentLevel`) | La clave foránea compuesta `(ParentId, ParentLevel) → (Id, Level)` y el `CHECK Level = ParentLevel + 1` obligan a que cada categoría esté exactamente un nivel debajo de su padre. Así **no puede haber ciclos** (A → B → A, ni una categoría madre de sí misma) ni más de 3 niveles (`CHECK Level BETWEEN 1 AND 3`), sin triggers. `MATCH FULL`: o tiene padre y nivel del padre, o ninguno de los dos |
 | Validaciones también en la base | Lo mismo que valida la API (`ProductRules`) lo garantiza la base ante un script u otro servicio: nombre de producto y de categoría con al menos un carácter visible (`CHECK Name ~ '\S'`), descripción de hasta 2000 caracteres (`varchar(2000)`) e imagen `http(s)://…` o `/img/productos/<nombre>.<svg\|png\|jpg\|jpeg\|webp>` (`CHECK` con la misma expresión regular). La API rechaza antes con 400 y un mensaje por campo; la base es la última barrera |
@@ -82,13 +82,13 @@ Cada índice existe porque lo usa una consulta real. PostgreSQL **no** indexa so
 |---|---|---|
 | Listado paginado de la tienda y del admin (`ORDER BY Name, Id`) | `ix_product_name` (`Name, Id`) | Recorre en orden y corta en la página: no ordena toda la tabla |
 | Búsqueda por nombre sin tildes (`translate(lower(Name), …) LIKE '%texto%'`) | `ix_product_search` (GIN de trigramas, extensión `pg_trgm`) | Es la única forma de indexar un "contiene". La expresión del índice es exactamente la que genera EF desde `SearchText` (un test controla que no se separen) |
-| Productos de una categoría (`?categoryId=`) | `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos |
 | Historial de stock de un producto (`ORDER BY Id DESC`) | `ix_stockmovement_product` (`ProductId, Id DESC`) | También es el índice de la clave foránea `ProductId` |
 | Hijas de una categoría y clave foránea `ParentId` | `ux_category_parent_name` (`ParentId, Name`) | El `UNIQUE` de la sección 3 tiene `ParentId` como primera columna, así que sirve para las dos cosas |
 | Reservas de un pedido | Clave primaria de `StockReservation` (`OrderId, ProductId`) | Se buscan siempre por pedido |
 | Clave foránea `StockReservation.ProductId` | Sin índice propio | Solo se usaría al borrar un producto, y los productos nunca se borran (baja lógica) |
+| Clave foránea `Product.CategoryId` | Sin índice propio | Ninguna consulta busca productos por categoría (sin filtro por categoría, ver sección 3) y las categorías no se borran |
 
-`ix_product_name_lower`, que existía antes, se sacó: la búsqueda es por "contiene" y nunca lo usaba.
+`ix_product_name_lower`, que existía antes, se sacó: la búsqueda es por "contiene" y nunca lo usaba. `ix_product_category` (`CategoryId WHERE Active`) se sacó el 04/12 junto con el filtro `?categoryId=`, que era la única consulta que lo usaba.
 
 **Evidencia (03/12/2026).** Con 24 productos PostgreSQL recorre la tabla entera, porque es más barato. Para medir con volumen se cargaron 50.000 productos en una base descartable y se corrieron las consultas que genera la API, sin forzar el plan:
 
