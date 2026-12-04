@@ -75,7 +75,7 @@ Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMI
 
 La devolución tiene su propio puerto porque no es parte de la compra: así los dobles de prueba del cobro no cambian. `GrpcPaymentGateway` implementa los dos.
 
-1. **Token de servicio:** `ServiceTokenProvider` pide a Keycloak un token del client `orders-worker` con *client credentials* y lo guarda en memoria. Lo renueva 30 s antes de que venza (los tokens duran 5 minutos).
+1. **Token de servicio:** `ServiceTokenProvider` pide a Keycloak un token del client `orders-worker` con *client credentials* y lo guarda en memoria. Lo renueva 30 s antes de que venza (los tokens duran 5 minutos). Si Keycloak falla por algo pasajero, repite el pedido hasta 3 veces (ver [`keycloak.md`](./keycloak.md), sección 4.2).
 2. **Metadata de cada llamada:**
    - `authorization: Bearer <token>`.
    - `x-correlation-id`: lo agrega `CorrelationIdHandler`. Es el mismo id que llegó en el mensaje de RabbitMQ, así que el cobro aparece en los logs con el id de la compra.

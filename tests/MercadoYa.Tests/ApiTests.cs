@@ -32,6 +32,7 @@ public sealed class ApiHost(string connectionString) : WebApplicationFactory<Cat
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Mercadoya", connectionString);
+        builder.UseSetting("Keycloak:ClientSecret", "secreto-de-los-tests");   // obligatorio: sin el, la API no arranca
         builder.ConfigureTestServices(s =>
         {
             s.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>

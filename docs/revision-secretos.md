@@ -11,7 +11,7 @@ Todos los secretos del repositorio son **de desarrollo** y están a la vista a p
 - no hay claves privadas;
 - no aparece ningún token con formato de GitHub, AWS, OpenAI o Slack en el historial completo.
 
-Se encontraron **dos problemas reales** (H1 y H2): **no exponen nada**, pero hacen que cambiar o faltar un secreto rompa el sistema sin avisar.
+Se encontraron **dos problemas reales** (H1 y H2): **no exponen nada**, pero hacen que cambiar o faltar un secreto rompa el sistema sin avisar. **H2 se corrigió el 04/12.**
 
 ## 2. Inventario
 
@@ -20,7 +20,7 @@ Se encontraron **dos problemas reales** (H1 y H2): **no exponen nada**, pero hac
 | Contraseña de PostgreSQL (usuario `mercadoya`) | `mercadoya_dev` | `.env` → `POSTGRES_PASSWORD` (valor por defecto en `docker-compose.yml`) | postgres, keycloak, api, worker y payments | **Solo al crear el volumen** `pgdata` |
 | Admin de la consola de Keycloak | `admin` / `admin_dev` | `.env` → `KEYCLOAK_ADMIN_PASSWORD` | Personas (consola) | **Solo en el primer arranque** (usuario *bootstrap*) |
 | Usuario de RabbitMQ | `mercadoya` / `mercadoya_dev` | `.env` → `RABBITMQ_PASSWORD` **y** `infra/rabbitmq/definitions.json` | rabbitmq, api, worker y la consola | Manda `definitions.json` (ver H1) |
-| Secreto del client `orders-worker` | `dev-only-change-me` | `.env` → `ORDERS_WORKER_SECRET` **y** `infra/keycloak/mercadoya-realm.json` | keycloak, worker y api (esta solo en modo Sync). También la colección de Postman (`workerSecret`) | El realm se importa **solo con la base vacía** |
+| Secreto del client `orders-worker` | `dev-only-change-me` | `.env` → `ORDERS_WORKER_SECRET` **y** `infra/keycloak/mercadoya-realm.json`. Con `dotnet run`, `Properties/launchSettings.json` de api y worker | keycloak, worker y api (la api, en los dos modos: cancelación del admin y, en modo Sync, la compra). También la colección de Postman (`workerSecret`) | El realm se importa **solo con la base vacía** |
 | Contraseñas de los usuarios de prueba | `Admin123!` y `Cliente123!` | `infra/keycloak/mercadoya-realm.json` | Personas | Importación del realm |
 | Claves de firma de los tokens (RSA) | Las genera Keycloak | Base `keycloak` | Keycloak firma; api y payments solo descargan las claves públicas | Al importar el realm |
 | Cadenas de conexión para `dotnet run` | `mercadoya_dev` | `appsettings.json` de api, worker y payments | Desarrollo local fuera de Docker | Siempre (en Docker las pisan las variables de entorno) |
@@ -36,16 +36,16 @@ Se encontraron **dos problemas reales** (H1 y H2): **no exponen nada**, pero hac
 | Contraseñas de usuarios solo en Keycloak | Ninguna tabla de MercadoYa guarda contraseñas: los servicios solo reciben tokens firmados |
 | Mínimo privilegio en payments | Solo recibe su cadena de conexión y la configuración para validar tokens. No conoce el secreto del worker ni la contraseña de RabbitMQ |
 | Logs sin datos sensibles | Revisados los logs de api, worker, payments, web y keycloak: 0 tokens JWT, 0 `Bearer` y 0 contraseñas de desarrollo |
-| Valores por defecto declarados | Cada secreto del compose tiene la forma `${VARIABLE:-valor_dev}`: con el `.env` se cambia sin tocar el compose. Las excepciones son H1 y H2 |
+| Valores por defecto declarados | Cada secreto del compose tiene la forma `${VARIABLE:-valor_dev}`: con el `.env` se cambia sin tocar el compose. La excepción es H1 |
 
 ## 4. Hallazgos
 
 | # | Gravedad | Hallazgo | Recomendación |
 |---|---|---|---|
 | **H1** | Media | **RabbitMQ ignora `RABBITMQ_PASSWORD`.** `definitions.json` declara el usuario `mercadoya` con la contraseña `mercadoya_dev` escrita en el archivo, y esa definición manda sobre la del `.env`. Lo **verificamos con un broker descartable** arrancado con `RABBITMQ_DEFAULT_PASS=otra-clave` y las mismas definiciones: `otra-clave` es rechazada y `mercadoya_dev` es aceptada. Si alguien cambia la contraseña solo en el `.env`, la api y el worker usan la nueva y el broker los rechaza | Como mínimo, avisarlo en `.env.example`, igual que ya se hace con el secreto del worker: "debe coincidir con `definitions.json`". Mejor todavía, generar el usuario desde la variable al arrancar, para que haya una sola fuente |
-| **H2** | Media | **Secreto de desarrollo escrito en el código.** [`ServiceTokenProvider.cs:63`](../src/MercadoYa.Shared/ServiceTokenProvider.cs#L63) usa `kc["ClientSecret"] ?? "dev-only-change-me"`. Si en otro entorno falta la configuración, el worker no falla al arrancar: usa en silencio el secreto de desarrollo y falla recién al pedir el primer token | Que falte el secreto sea un error al arrancar (`throw new InvalidOperationException("Falta Keycloak:ClientSecret.")`), como ya se hace con las cadenas de conexión. El valor de desarrollo ya está en el compose y en el `appsettings.json` del worker. **Antes de sacar el valor por defecto hay que agregarlo al `appsettings.json` de la api:** hoy la api con `dotnet run` depende de él |
+| **H2** | Media · **corregido el 04/12** | **Secreto de desarrollo escrito en el código.** `ServiceTokenProvider.cs` usaba `kc["ClientSecret"] ?? "dev-only-change-me"`. Si en otro entorno faltaba la configuración, el worker no fallaba al arrancar: usaba en silencio el secreto de desarrollo y fallaba recién al pedir el primer token | **Hecho:** el código ya no trae secreto. `ServiceTokenOptions.From` lanza `InvalidOperationException("Falta Keycloak:ClientSecret…")` al registrar los servicios, así que la api y el worker no arrancan sin él; lo mismo si falta la URL de Keycloak. El valor de desarrollo para `dotnet run` quedó solo en los perfiles de `Properties/launchSettings.json` de la api y del worker (el del worker es nuevo). Ese archivo no se publica, así que tampoco entra en la imagen de Docker. En Docker el secreto llega por `Keycloak__ClientSecret`. Además, `ToString()` de las opciones muestra `ClientSecret = ***`. Tests: `ServiceTokenProviderTests` (sin secreto o con el secreto en blanco, la api y el worker no arrancan) |
 | H3 | Baja | **Cambiar `POSTGRES_PASSWORD` o `KEYCLOAK_ADMIN_PASSWORD` con los datos ya creados no tiene efecto en el servidor.** Solo se aplican al crear el volumen o en el primer arranque. Los servicios sí toman la contraseña nueva, así que no pueden conectarse a la base | Documentarlo junto a cada variable. Para cambiarlas: `docker compose down -v` (borra los datos) o cambiarlas también en el servidor (`ALTER USER`, consola de Keycloak) |
-| H4 | Baja | **La api recibe el secreto del worker aunque no lo use.** Solo lo usa en modo Sync, para llamarse a sí misma con el token de servicio. En modo Async, el que se usa por defecto, no lo necesita | En una configuración de producción (Async), no pasarle `Keycloak__ClientSecret` a la api |
+| H4 | Baja · **ya no aplica (04/12)** | ~~La api recibe el secreto del worker aunque no lo use.~~ Al 29/11 solo lo usaba en modo Sync. Hoy lo usa también en modo Async: la cancelación del admin libera el stock (`/internal/v1/stock/**`) y devuelve el cobro por gRPC (`RefundOrder`), las dos con el token de servicio | La api necesita `Keycloak__ClientSecret` en los dos modos: no sacárselo |
 | H5 | Baja (solo desarrollo) | Todo viaja por HTTP: Keycloak en `start-dev` con `sslRequired: none`, y los tokens, la API y la consola de RabbitMQ sin cifrar | Para producción: HTTPS en todos los servicios públicos, Keycloak con `start` y certificado, y `sslRequired: external` |
 
 ## 5. Antes de compartir o desplegar el proyecto
@@ -54,7 +54,7 @@ Se encontraron **dos problemas reales** (H1 y H2): **no exponen nada**, pero hac
 - [ ] Cambiar el secreto del client `orders-worker` en el realm y en el `.env` (H1 aplica también a la contraseña de RabbitMQ).
 - [ ] Sacar del realm los usuarios de prueba, o cambiarles la contraseña.
 - [ ] Hacer el reinicio desde cero (`docker compose down -v`) para que tomen efecto las contraseñas de PostgreSQL y del admin de Keycloak (H3).
-- [ ] Corregir H2 para que un secreto faltante falle al arrancar.
+- [x] Corregir H2 para que un secreto faltante falle al arrancar (hecho el 04/12).
 - [ ] Activar HTTPS (H5).
 - [ ] Rotar las claves de firma de Keycloak: *Realm settings → Keys*.
 - [ ] Volver a correr `python tests/e2e/verificar_permisos.py` y la checklist E2E con los secretos nuevos.

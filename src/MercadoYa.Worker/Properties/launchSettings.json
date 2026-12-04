@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "MercadoYa.Worker": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "Keycloak__ClientSecret": "dev-only-change-me"
+      }
+    }
+  }
+}
