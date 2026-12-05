@@ -7,6 +7,7 @@ import { AdminOrderSummary, AdminOrdersApi, AdminTargetStatus, OrderStatusChange
 import { Order, OrderStatus, deliveryLabel } from '../core/orders.api';
 import { Paged } from '../core/products.api';
 import { readProblem } from '../core/problem';
+import { charLength } from '../core/text-length';
 import { MoneyPipe } from '../shared/money.pipe';
 
 const STATUSES: OrderStatus[] = ['Pendiente', 'Confirmado', 'Rechazado', 'Entregado', 'Cancelado'];
@@ -169,8 +170,13 @@ export class AdminOrdersPage implements OnInit {
     this.cancelNote = '';
   }
 
+  /** Largo del motivo en caracteres (un emoji cuenta 1, como en la base y en la API). */
+  protected get noteLength(): number {
+    return charLength(this.cancelNote.trim());
+  }
+
   protected get noteValid(): boolean {
-    const n = this.cancelNote.trim().length;
+    const n = this.noteLength;
     return n >= this.noteMin && n <= this.noteMax;
   }
 

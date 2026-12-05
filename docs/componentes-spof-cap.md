@@ -23,7 +23,7 @@ En total, 8 contenedores que usan 0,8 GB de RAM. El orden de arranque es el sigu
 4. worker.
 5. web, que arranca cuando la api ya está iniciada.
 
-**Ningún servicio tiene política de reinicio (`restart`).** Si un contenedor se cae, o si se reinicia Docker Desktop, queda detenido hasta que alguien corra `docker compose up -d`. Lo comprobamos el 29/11: después de reabrir Docker Desktop, los 8 contenedores estaban `Exited`.
+**Política de reinicio.** Hasta el 29/11 ningún servicio tenía `restart`: después de reabrir Docker Desktop, los 8 contenedores estaban `Exited` y el sistema seguía detenido hasta que alguien corría `docker compose up -d`. El 04/12 se agregó `restart: unless-stopped` a los 7 servicios del compose: si un contenedor se cae, o si se reinicia Docker, vuelve solo; un `docker compose stop` manual sí lo deja detenido (es lo que usan las pruebas de este documento). Comprobado el 04/12 terminando el proceso de la api con `kill 1` dentro del contenedor (volvió sola y `RestartCount` dio 1); `docker kill` no sirve para esto porque Docker lo toma como parada manual. El reinicio de Docker Desktop también se comprobó: volvieron solos los 8 contenedores ([`pruebas-de-fallo.md`](./pruebas-de-fallo.md), 2.13). Aviso: si otro proyecto de Docker arranca a la vez y ocupa un puerto, el contenedor que lo necesite no vuelve (nos pasó una vez con `payments`). Un servicio que falla al arrancar (por ejemplo, sin su secreto) queda reiniciándose en bucle: se ve en `docker compose ps` y la causa en `docker compose logs <servicio>`.
 
 ## 2. Análisis de puntos únicos de falla (SPOF)
 
@@ -56,7 +56,7 @@ Un componente es un SPOF si, al caerse, deja sin funcionar algo que el usuario n
    - **con la corrección**, el worker reintentó a los 200 ms y el pedido se confirmó, 10,6 s después de que volvió PostgreSQL.
 
    Los tests de `ServiceTokenProviderTests` usan esas respuestas reales de Keycloak. La otra mitigación posible (que Keycloak valide las conexiones del pool) no hizo falta.
-3. **Sin `restart: unless-stopped`.** Una caída o un reinicio de Docker deja el sistema detenido hasta que alguien lo levante a mano.
+3. **Sin `restart: unless-stopped`.** *Resuelto el 04/12 en el compose y comprobado con la caída del proceso de la api y con el reinicio de Docker Desktop (2.13).* Antes, una caída o un reinicio de Docker dejaba el sistema detenido hasta que alguien lo levantara.
 
 Después de cada prueba el sistema quedó consistente:
 
@@ -91,5 +91,5 @@ Para la demo local los SPOF se aceptan: es una sola máquina y el acta no pide a
 | Keycloak | Dos o más nodos en cluster, con base de datos en alta disponibilidad |
 | RabbitMQ | Cluster de 3 nodos: las colas ya son quorum, así que se replican sin cambiar código |
 | api, payments y web | Réplicas detrás de un balanceador. Son sin estado: la caché por réplica ya tiene TTL corto pensando en esto |
-| Reinicio | `restart: unless-stopped` en el compose o un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
+| Reinicio | En el compose ya está `restart: unless-stopped`. En producción, un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
 | Pedido aceptado sin publicar (si la api se cae entre guardar y publicar) | Ya cubierto: el barredor del worker lo republica a los 2 min y el pedido vence a los 15 (ver [secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente)). Un patrón *outbox* daría la garantía al instante |

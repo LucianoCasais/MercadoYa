@@ -25,7 +25,7 @@ El checkout publica **un solo tipo de mensaje**, `OrderRequested`, y un worker l
 | `orders.dlx` | Exchange `direct`, durable | Recibe los mensajes que la cola `orders` descarta |
 | `orders.dead` | Cola quorum, durable | Enlazada a `orders.dlx` con la routing key `orders.dead`. Guarda los mensajes que requieren intervención manual |
 
-**Dónde se define.** La topología no la crean las aplicaciones: vive en `infra/rabbitmq/definitions.json`, que RabbitMQ carga al arrancar (`load_definitions` en `infra/rabbitmq/rabbitmq.conf`). Así los nombres, los argumentos de las colas y el usuario `mercadoya` quedan versionados en el repositorio y son los mismos en cualquier máquina. Los nombres que usa el código están en `RabbitTopology` (`src/Modules/Pedidos/Messaging.cs`).
+**Dónde se define.** La topología no la crean las aplicaciones: vive en `infra/rabbitmq/definitions.json`, que RabbitMQ carga al arrancar (`load_definitions` en `infra/rabbitmq/rabbitmq.conf`). Así los nombres, los argumentos de las colas y el usuario `mercadoya` quedan versionados en el repositorio y son los mismos en cualquier máquina. El archivo es una **plantilla**: la contraseña del usuario es `@@RABBITMQ_PASSWORD@@` y el `entrypoint` del servicio `rabbitmq` (en `docker-compose.yml`) la reemplaza por la variable `RABBITMQ_PASSWORD` al arrancar. Así la contraseña tiene una sola fuente, el `.env`; los tests leen solo exchanges, colas y bindings del archivo. Los nombres que usa el código están en `RabbitTopology` (`src/Modules/Pedidos/Messaging.cs`).
 
 **Por qué cola quorum.** Replica los mensajes con consenso (Raft), los persiste en disco y es la que soporta `x-delivery-limit`, que es lo que corta los reintentos infinitos. Es la cola recomendada para datos que no se pueden perder.
 

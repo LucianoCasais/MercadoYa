@@ -31,7 +31,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s); **la cobertura no se volvió a medir con esos 748**, así que la tabla de arriba sigue siendo la de los 683. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw

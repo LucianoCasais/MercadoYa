@@ -21,6 +21,9 @@ El comportamiento esperado de cada escenario está en [secuencia-checkout-saga.m
 | Reserva confirmada tras el cobro | `OrderSagaProcessorTests.Despues_de_confirmar_...`, `..._Inventario_no_responde_al_confirmar_...` y `LastStockSagaTests.Un_pedido_confirmado_deja_su_reserva_Confirmada_...` | La reserva pasa a `Confirmada` después de confirmar el pedido; si Inventario falla, el mensaje se reentrega y repite solo esa confirmación, sin reservar ni cobrar de nuevo |
 | Historial de estados | `OrderHistoryStoreTests`, `OrderStateMachineTests`, `CheckoutServiceTests` | Cada cambio deja su fila con quién (nombre e id) y por qué (rechazo o motivo de la cancelación); dos workers de la SAGA a la vez sobre un pedido Pendiente dejan una sola fila (la del que gana el `UPDATE ... WHERE Status = 'Pendiente'`); las restricciones de la tabla rechazan filas incoherentes |
 | Dos admins sobre el mismo pedido | `AdminOrderServiceTests.Entregar_y_cancelar_a_la_vez_...`, `..._Dos_cancelaciones_a_la_vez_...` y `OrderHistoryStoreTests.Dos_admins_a_la_vez_...` | Con la fila bloqueada, gana uno y el otro recibe 409; el cobro se devuelve y el stock se libera una sola vez y queda una sola fila del admin (el de `OrderHistoryStoreTests` corre sobre PostgreSQL real). Esto es lo que garantiza el bloqueo; la SAGA tiene su propio mecanismo (fila anterior) |
+| Textos que la base rechazaría | `TextParityStoreTests`, `TextLimitsApiTests`, `TextRulesTests`, `AdminOrderServiceTests` | La API cuenta los textos en caracteres (como PostgreSQL) y rechaza NUL y controles: todo lo que acepta, la tabla lo guarda; un motivo de 2 emojis o de 2 caracteres responde 400, sin devolver el cobro ni tocar el pedido |
+| Pausa de reencolado sin bloqueo | `OrderSagaRabbitTests.Un_mensaje_que_espera_para_volver_a_la_cola_no_frena_a_los_demas_pedidos` | Con la pausa en 20 s, el pedido de atrás se confirma en menos de 10 s |
+| Módulo de pedidos sin catálogo | `PedidosModuleWiringTests` | El contenedor del worker (solo el módulo, con validación) se construye: no falta ninguna dependencia |
 | Cancelar con motivo | `AdminOrderServiceTests` (motivo ausente, corto o largo), `OrderHistoryStoreTests` (`CHECK` de la tabla) | Cancelar sin motivo se rechaza en la API (400) y en la base; el motivo y el id del admin quedan en el historial |
 | Devolución del cobro al rechazar | `OrderSagaProcessorTests.Pagos_caido_...` y `Si_pierde_la_carrera_despues_de_cobrar_...` | `PagoNoDisponible` libera el stock y pide la devolución; si un worker cobra un pedido ya rechazado, devuelve su cobro; si Pagos no responde se reintenta con el stock ya liberado |
 | Misma clave con otro carrito | `CheckoutServiceTests.Misma_clave_con_otro_carrito_...` | Responde 409 sin crear ni devolver ningún pedido, también cuando la otra request gana la carrera |
@@ -63,6 +66,21 @@ Después de cada prueba, dejar el sistema sano antes de la siguiente (`docker co
 
 **Efecto de la devolución al rechazar.** Al rechazar por `PagoNoDisponible` la SAGA libera el stock y además pide la devolución del cobro (por si el cobro se aplicó y la respuesta no llegó), pero con `payments` apagado esa devolución también falla. Por eso, además del resultado de arriba, el mensaje se reentrega (cada ~10 s, sin frenar a los demás pedidos: la pausa corre aparte) y, si `payments` sigue caído tras las 5 entregas, termina en `orders.dead` (a la vista, sección 4). El pedido y el stock ya están bien; lo único pendiente es confirmar que no quedó un cobro sin devolver. Si `payments` vuelve antes de agotar las entregas, la devolución responde que no había nada cobrado y el mensaje se confirma.
 
+**Cómo comprobar la devolución al rechazar.** Dos corridas. Antes de empezar: `orders` y `orders.dead` en 0 en Management y el stock del producto anotado (panel admin → Productos).
+
+*Corrida A: `payments` sigue caído.*
+
+1. `docker compose stop payments` y comprar 1 unidad desde la web.
+2. **Esperado:** el pedido termina `Rechazado / PagoNoDisponible` (consulta SQL del comienzo de la sección 2) y el stock vuelve al valor anotado.
+3. Mirar los logs del worker: `docker compose logs --since 3m worker | Select-String "circuit|rechazado|devol|libera"`. **Esperado:** `Pedido ... rechazado: PagoNoDisponible` y después, varias veces, `Pagos no disponible para devolver el pedido ...` y `No se pudo devolver el cobro del pedido ...; se reintenta` (6 intentos en unos 70 s: el original y las 5 reentregas, alternando entre las dos réplicas), con el circuit breaker abriéndose y pasando a semiabierto.
+4. A los 1 o 2 minutos, en Management: **esperado** `orders` en 0 y `orders.dead` con 1 mensaje. No queda ningún cobro sin devolver (con `payments` apagado nunca se cobró), así que se descarta: en `orders.dead`, *Purge Messages* (sección 4). Después, `docker compose start payments`.
+
+*Corrida B: `payments` vuelve antes de agotar las entregas.*
+
+1. `orders.dead` en 0. `docker compose stop payments` y comprar 1 unidad.
+2. En cuanto el pedido figure `Rechazado` (unos segundos), `docker compose start payments`.
+3. **Esperado:** esperar 2 minutos. El pedido sigue `Rechazado`, el stock volvió y **`orders` y `orders.dead` quedan en 0**: al volver `payments`, la devolución responde que no había nada cobrado y el mensaje se confirma. Si `payments` tarda más de ~50 s en volver, el mensaje puede terminar en `orders.dead` (el breaker queda abierto 30 s): repetir con menos demora.
+
 ### 2.3 Worker caído
 
 1. `docker compose stop worker`
@@ -85,7 +103,7 @@ Después de cada prueba, dejar el sistema sano antes de la siguiente (`docker co
 
 ### 2.5 Doble compra del último stock
 
-1. En el panel admin dejar un producto con **stock 1**.
+1. En el panel admin dejar un producto con **stock 1** (con el ajuste de stock, sumando un número negativo hasta que el stock sea 1).
 2. Abrir dos sesiones del navegador (una normal y otra privada) con el mismo producto en el carrito y confirmar los dos pedidos casi a la vez.
 3. **Esperado:** un pedido `Confirmado` y el otro `Rechazado / SinStock`; el stock del producto queda en 0 (nunca negativo).
 
@@ -186,6 +204,72 @@ En ambos casos, después del 409 no debe aparecer ningún pedido nuevo en `pedid
 'SELECT left("Id"::text,8) AS pedido, "Status", "CreatedAt" FROM pedidos."Order" ORDER BY "CreatedAt" DESC LIMIT 4;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
 ```
 
+### 2.13 Reinicio automático de los contenedores
+
+Todos los servicios tienen `restart: unless-stopped`: si el proceso de un contenedor muere, Docker lo levanta de nuevo. **`docker kill` y `docker compose stop` no sirven para simular una caída**: Docker los toma como una parada manual y el contenedor se queda detenido (el 04/12 se comprobó: la api matada con `docker kill` no volvió). La caída se simula terminando el proceso desde adentro del contenedor. Todos los comandos son de PowerShell, desde la raíz del repo; los nombres de los contenedores salen de `docker compose ps` (con el proyecto `mercadoya`: `mercadoya-api-1`, `mercadoya-worker-1`, etc.).
+
+1. Comprobar que todo está sano: `docker compose ps` (los servicios en `Up`, y `healthy` los que tienen healthcheck).
+2. Comprobar que la política quedó aplicada: `docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" mercadoya-api-1`. **Esperado:** `unless-stopped`.
+3. Simular la caída de la api terminando su proceso, esperar y mirar el estado:
+   ```powershell
+   docker exec mercadoya-api-1 sh -c "kill 1"
+   Start-Sleep -Seconds 30
+   docker compose ps
+   docker inspect -f "{{.RestartCount}}" mercadoya-api-1
+   ```
+   **Esperado:** `mercadoya-api-1` vuelve solo a `Up (healthy)` (su columna `CREATED` no cambia: es el mismo contenedor reiniciado) y el contador de reinicios da `1`. Si los contenedores se recrearon antes con `docker compose up -d`, el contador parte de 0 desde ese momento.
+4. Se puede repetir con otro servicio cambiando el nombre (por ejemplo `mercadoya-worker-1`); después, la web y una compra tienen que funcionar cuando todos estén `healthy`. PostgreSQL y RabbitMQ no pierden datos: sus volúmenes persisten.
+5. **Antes, cerrar cualquier otro proyecto de Docker** (otro `docker compose` que arranque junto con Docker Desktop y use los mismos puertos: si ocupa uno de los nuestros, ese contenedor no puede arrancar). Después, cerrar Docker Desktop del todo (ícono de la ballena → *Quit Docker Desktop*; `docker ps` debe dar un error de conexión), volver a abrirlo y esperar a que el motor esté en marcha **sin correr ningún comando de Docker**. A los 1 o 2 minutos: `docker compose ps -a`. **Esperado:** los 8 contenedores en `Up` (y `healthy` los que tienen healthcheck), con `CREATED` anterior al reinicio y `Up About a minute` o similar; ninguno `Exited`. Los reinicios que hace Docker al arrancar **no** suman al `RestartCount`: se reconocen porque el `CREATED` no cambia pero el tiempo `Up` es de pocos minutos. (El 29/11, sin esta política, quedaban todos `Exited`.)
+6. Contraprueba: `docker compose stop payments`. **Esperado:** `payments` queda detenido y no se reinicia (la parada manual se respeta; no aparece en `docker compose ps`). `docker compose start payments` lo vuelve a levantar.
+7. Dejar el sistema sano: `docker compose up -d`.
+
+Un servicio que falla al arrancar queda reiniciándose en bucle (`Restarting` en `docker compose ps`): la causa está en `docker compose logs <servicio>`.
+
+### 2.14 Contraseña de RabbitMQ desde `.env`
+
+La contraseña del usuario `mercadoya` sale solo de `RABBITMQ_PASSWORD` (el compose la escribe en las definiciones al arrancar el broker; ver [`revision-secretos.md`](./revision-secretos.md), H1). Para la prueba se define la variable en la sesión de PowerShell (así no se toca ningún archivo; con un `.env` en la raíz da lo mismo) y se borra al final. Todos los comandos son de PowerShell, desde la raíz del repo.
+
+1. **Cambiar la contraseña y recrear RabbitMQ con su volumen vacío.** Se borra solo el volumen del broker (las colas se recrean desde `definitions.json`); la base de datos no se toca:
+   ```powershell
+   $env:RABBITMQ_PASSWORD = "Otra.Clave-2026"
+   docker compose stop rabbitmq api worker
+   docker compose rm -f rabbitmq
+   docker volume rm mercadoya_rabbitdata
+   docker compose up -d
+   ```
+2. **Comprobar la contraseña nueva:**
+   ```powershell
+   docker compose ps
+   curl.exe -s -o NUL -w "%{http_code}`n" -u mercadoya:Otra.Clave-2026 http://localhost:15672/api/overview
+   curl.exe -s -o NUL -w "%{http_code}`n" -u mercadoya:mercadoya_dev http://localhost:15672/api/overview
+   ```
+   **Esperado:** `rabbitmq`, `api` y `worker` en `healthy`; el primer `curl` da `200` y el segundo `401`. Después, en la web, comprar un producto: **Esperado:** el pedido queda `Confirmado` (api y worker usan la contraseña nueva).
+3. **Contraseña inválida:**
+   ```powershell
+   $env:RABBITMQ_PASSWORD = "con espacio"
+   docker compose up -d rabbitmq
+   docker compose logs rabbitmq --tail 5
+   ```
+   **Esperado:** el contenedor no arranca y el log dice `RABBITMQ_PASSWORD esta vacia o tiene caracteres no permitidos (solo letras, numeros y . _ ~ + = @ % -)`. Se repite varias veces porque la política de reinicio lo vuelve a intentar.
+4. **Volver al valor por defecto** (no dejar el sistema con la contraseña inválida):
+   ```powershell
+   Remove-Item Env:RABBITMQ_PASSWORD
+   docker compose rm -sf rabbitmq
+   docker volume rm mercadoya_rabbitdata
+   docker compose up -d
+   curl.exe -s -o NUL -w "%{http_code}`n" -u mercadoya:mercadoya_dev http://localhost:15672/api/overview
+   ```
+   **Esperado:** `200`, y los servicios `healthy`.
+
+### 2.15 Textos con emojis (los largos se cuentan en caracteres)
+
+PostgreSQL cuenta caracteres y JavaScript cuenta unidades UTF-16 (un emoji vale 2). La API y el formulario cuentan como la base: un emoji es 1. Necesita `docker compose up -d --build` si se actualizó la web. Los emojis se pueden pegar desde el teclado de emojis de Windows (`Win` + `.`).
+
+1. Comprar un producto y esperar a que el pedido quede `Confirmado`. En el panel de administración, **Cancelar** ese pedido y escribir como motivo `🙂🙂` (dos emojis).
+2. **Esperado:** el contador dice `2/200 (mínimo 3)` y el botón **Confirmar cancelación** sigue deshabilitado. Agregar un tercer `🙂`: el contador dice `3/200` y el botón se habilita. Volver sin confirmar (el pedido sigue `Confirmado`).
+3. En el checkout, elegir **Envío a domicilio** y escribir como dirección `🏠🏠🏠` (3 emojis; el mínimo es 5). **Esperado:** el formulario marca la dirección como inválida y no deja avanzar. Con `🏠🏠🏠🏠🏠` (5) la acepta.
+4. Para ver que la API también lo rechaza sin el formulario (la respuesta tiene que ser un 400 y no un 500, y el pedido tiene que seguir `Confirmado`): lo comprueban `TextLimitsApiTests` y `TextParityStoreTests` en `dotnet test`.
+
 ## 3. Registro de resultados
 
 Cada escenario se comprueba de dos maneras: el test automático (sección 1) y la prueba manual con el sistema completo (sección 2). La columna *Manual* se completa con fecha y resultado cada vez que se corre; la verificación desde cero del 25/11 (checklist E2E, [verificacion.md](verificacion.md)) cubrió los escenarios que figuran con esa fecha.
@@ -193,7 +277,7 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | Escenario | Test automático | Manual | Fecha | Observado |
 |---|---|---|---|---|
 | 2.1 RabbitMQ caído | `OrderSagaRabbitTests`, `CheckoutAsyncTests` | OK | 25/11 | E2E #12: 503 y pedido Rechazado (BrokerNoDisponible); #13: el catálogo responde y `/health/ready` sigue en 200; #14: al volver, una compra se confirma |
-| 2.2 Payments caído | `LastStockSagaTests`, `ResilienceTests` | OK | 25/11 y 28/11 | 25/11 (E2E #11): Rechazado (PagoNoDisponible) y el stock vuelve. 28/11: con 5 o más pedidos seguidos, resultado según lo esperado (circuit breaker abierto, pedidos rechazados sin esperar los timeouts y recuperación al volver Payments) |
+| 2.2 Payments caído | `LastStockSagaTests`, `ResilienceTests`, `OrderSagaProcessorTests` | OK | 25/11, 28/11 y 04/12 | 25/11 (E2E #11): Rechazado (PagoNoDisponible) y el stock vuelve. 28/11: con 5 o más pedidos seguidos, resultado según lo esperado (circuit breaker abierto, pedidos rechazados sin esperar los timeouts y recuperación al volver Payments). 04/12, devolución al rechazar: con `payments` apagado, la web mostró el rechazo, el stock volvió y la base dejó el pedido `Rechazado / PagoNoDisponible`. Los logs del worker muestran 6 intentos de devolución en unos 70 s (el pedido original más las 5 reentregas del `x-delivery-limit`), alternando entre las dos réplicas, con el circuit breaker abriéndose, pasando a semiabierto y volviendo a abrirse. Con `payments` apagado el resultado fue el esperado (el mensaje termina en `orders.dead`); al volver `payments` antes de agotar las entregas, también el esperado (`orders.dead` queda en 0) |
 | 2.3 Worker caído | `OrderSagaRabbitTests` | OK | 28/11 | Resultado según lo esperado: con el worker apagado los pedidos quedan `Pendiente` en la cola `orders`; al levantarlo pasan a `Confirmado` y la cola vuelve a 0 |
 | 2.4 Stock (API interna) caído | `ResilienceTests`, `OrderSagaProcessorTests` | OK | 28/11 | Con la API apagada: 3 reintentos del stock con espera creciente (timeouts de 5 s; el último falló por `Name or service not known`), pedido `Rechazado / StockNoDisponible` a los ~20 s, circuit breaker abierto y semiabierto en ciclos de 30 s, y la compensación reentregada cada ~10 s (`No se pudo liberar el stock ...; se reintenta`). Sin la API de vuelta, el mensaje terminó en `orders.dead` (2 mensajes: los dos pedidos `Rechazado / StockNoDisponible` de la prueba); el stock no cambió |
 | 2.5 Doble compra del último stock | `LastStockSagaTests` | OK | 25/11 | E2E #10: una Confirmada y una Rechazada (SinStock); stock 0 |
@@ -204,8 +288,11 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.10 Reserva confirmada e historial | `OrderSagaProcessorTests`, `LastStockSagaTests`, `OrderHistoryStoreTests` | OK | 02/12 | Resultado según lo esperado: la reserva quedó `Confirmada` al comprar y `Liberada` al cancelar. El historial del pedido tuvo tres filas: el alta a nombre del cliente, `Pendiente → Confirmado` a nombre de `SAGA (worker)` y `Confirmado → Cancelado` a nombre del admin |
 | 2.11 Dos admins sobre el mismo pedido | `AdminOrderServiceTests`, `OrderHistoryStoreTests.Dos_admins_a_la_vez_...` | OK | 03/12 | Resultado según lo esperado: con el pedido abierto en dos pestañas del panel, la segunda cancelación recibió el aviso de transición no permitida (409) y el pedido quedó `Cancelado` |
 | 2.12 Misma clave con otro carrito | `CheckoutServiceTests.Misma_clave_con_otro_carrito_...` | OK | 03/12 | Con Postman: dos `Crear pedido` (202, dos pedidos), `Repetir el mismo pedido` con el mismo carrito (200, dos veces: no se duplicó) y con `quantity` 2 respondió **409** `Clave de idempotencia reutilizada` («Esa clave de idempotencia ya se usó para un pedido con otro contenido…»). En la base solo figuran los dos pedidos de los `Crear pedido`; ninguno posterior al 409 |
+| 2.13 Reinicio automático | Ninguno (solo manual) | OK | 04/12 | La política es `unless-stopped`. Con `docker exec mercadoya-api-1 sh -c "kill 1"` la api volvió sola a `Up (healthy)` en menos de 30 s y `RestartCount` dio 1. Con `docker kill` la api no volvió (se toma como parada manual), y `payments`, parado con `docker compose stop`, siguió detenido hasta el `start`. Reinicio de Docker Desktop: en el segundo intento, con `payments` recién recreado y sin otros proyectos de Docker, volvieron solos los 8 contenedores (`Up About a minute`, `CREATED` anterior al reinicio) y quedaron `healthy` los que tienen healthcheck. En el primer intento volvieron 7: `payments` quedó `Exited (128)` (sin el puerto 5003 publicado) mientras otro proyecto de Docker (`seat-reservation`) también arrancó; se sospecha que ocupó un puerto, pero no se comprobó. Después, ya levantado, `payments` quedó `unhealthy` por un error de DNS al resolver `postgres` hasta que se lo recreó con `docker compose up -d --force-recreate payments` |
+| 2.14 Contraseña de RabbitMQ desde `.env` | Ninguno (solo manual) | OK | 04/12 | Con `RABBITMQ_PASSWORD=Otra.Clave-2026` y el volumen del broker vacío: la consola respondió 200 con la clave nueva y 401 con `mercadoya_dev`; api y worker quedaron `healthy` y una compra se confirmó. Con una contraseña con espacio, el contenedor de RabbitMQ no arrancó y el log dijo que la contraseña tiene caracteres no permitidos (se reinició en bucle por la política de reinicio). Al volver al valor por defecto, la consola respondió 200 con `mercadoya_dev` y los servicios quedaron `healthy` |
+| 2.15 Textos con emojis | `TextLimitsApiTests`, `TextParityStoreTests`, `TextRulesTests`, `AdminOrderServiceTests` | OK | 04/12 | Se alineó el formulario web con la API (`charLength`). Pasos 1 a 3 en el navegador (web reconstruida con `docker compose up -d --build`): el contador cuenta emojis como 1 carácter y el botón/validación se habilitan igual que lo hace la API. Después, `checklist_e2e.py`: 36 de 36 OK |
 
-La devolución al rechazar por `PagoNoDisponible` (nota de 2.2) se agregó después de la última corrida de 2.2 y queda **pendiente de correr** (se completa en esta tabla con fecha y resultado cuando se haga).
+La devolución al rechazar por `PagoNoDisponible` (nota de 2.2) se agregó después de la corrida del 28/11 y se comprobó el 04/12 con dos corridas: `payments` apagado todo el tiempo y `payments` que vuelve antes de agotar las entregas (ver la fila de 2.2).
 
 Estado de la cola de errores al cerrar cada corrida: `orders.dead` debe estar en 0 (sección 4).
 

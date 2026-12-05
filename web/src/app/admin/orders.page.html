@@ -60,7 +60,7 @@
                   <label [for]="'nota-' + o.id">Motivo de la cancelación (queda en el historial del pedido)</label>
                   <textarea [id]="'nota-' + o.id" name="nota" rows="2" [maxlength]="noteMax" [(ngModel)]="cancelNote" required
                     placeholder="Por ejemplo: el cliente pidió cancelar la compra"></textarea>
-                  <p class="muted hint">Se devuelve el cobro, se libera el stock reservado y no se puede deshacer. {{ cancelNote.trim().length }}/{{ noteMax }} (mínimo {{ noteMin }}).</p>
+                  <p class="muted hint">Se devuelve el cobro, se libera el stock reservado y no se puede deshacer. {{ noteLength }}/{{ noteMax }} (mínimo {{ noteMin }}).</p>
                   <div class="acts">
                     <button class="btn sm danger" type="submit" [disabled]="busyId() === o.id || !noteValid">Confirmar cancelación</button>
                     <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="dismissCancel()">Volver</button>

@@ -6,6 +6,7 @@ import { AuthService } from '../core/auth.service';
 import { CartService } from '../core/cart.service';
 import { CheckoutDraft } from '../core/checkout-draft';
 import { DELIVERY_LIMITS, DeliveryMethod, OrdersApi, deliveryLabel } from '../core/orders.api';
+import { charLength } from '../core/text-length';
 import { CheckoutSteps } from '../shared/checkout-steps';
 import { MoneyPipe } from '../shared/money.pipe';
 
@@ -29,7 +30,7 @@ const phoneValidator = (c: AbstractControl<string>): ValidationErrors | null => 
 const emailValidator = (c: AbstractControl<string>): ValidationErrors | null => {
   const v = c.value?.trim() ?? '';
   if (!v) return { required: true };
-  return v.length <= DELIVERY_LIMITS.emailMax && EMAIL_SHAPE.test(v) ? null : { email: true };
+  return charLength(v) <= DELIVERY_LIMITS.emailMax && EMAIL_SHAPE.test(v) ? null : { email: true };
 };
 
 /** Direccion: obligatoria solo si la entrega es a domicilio (de 5 a 200 caracteres). */
@@ -37,7 +38,8 @@ const addressValidator = (c: AbstractControl<string>): ValidationErrors | null =
   if (c.parent?.get('deliveryMethod')?.value !== 'Envio') return null;
   const v = c.value?.trim() ?? '';
   if (!v) return { required: true };
-  return v.length >= DELIVERY_LIMITS.addressMin && v.length <= DELIVERY_LIMITS.addressMax ? null : { address: true };
+  const n = charLength(v);   // en caracteres, como la API: 3 emojis son 3, no 6
+  return n >= DELIVERY_LIMITS.addressMin && n <= DELIVERY_LIMITS.addressMax ? null : { address: true };
 };
 
 /** Checkout, pasos 2 a 4: datos de entrega y contacto, pago simulado y confirmacion. El paso 1 es el carrito y el 5 el seguimiento (/tienda/pedido/:id). */
