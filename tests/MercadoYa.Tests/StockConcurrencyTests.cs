@@ -3,7 +3,7 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Concurrencia de stock contra PostgreSQL real (dia 7): muchas compras a la vez sobre el mismo producto.
+/// Concurrencia de stock contra PostgreSQL real: muchas compras a la vez sobre el mismo producto.
 /// Cada operacion usa su propio DbContext y conexion (como cada request de la API), y todas arrancan a la vez.
 [Collection("postgres")]
 [Trait("Category", "Integracion")]

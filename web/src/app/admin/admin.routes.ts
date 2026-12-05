@@ -12,7 +12,7 @@ export const ADMIN_ROUTES: Routes = [
       { path: 'productos/nuevo', loadComponent: () => import('./product-form.page').then((m) => m.ProductFormPage) },
       { path: 'productos/:id/historial', loadComponent: () => import('./stock-history.page').then((m) => m.StockHistoryPage) },
       { path: 'productos/:id', loadComponent: () => import('./product-form.page').then((m) => m.ProductFormPage) },
-      // Pedidos (Integrante B, dia 7): reemplazar este marcador por la pantalla real.
+      // Pedidos: listado, detalle, historial, cambio de estado y cancelacion con motivo.
       { path: 'pedidos', loadComponent: () => import('./orders.page').then((m) => m.AdminOrdersPage) },
     ],
   },

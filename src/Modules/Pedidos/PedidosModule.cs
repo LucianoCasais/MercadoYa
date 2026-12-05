@@ -190,8 +190,8 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
 
 public static class PedidosModule
 {
-    /// Registra el modulo con los FAKES de stock y pago (dia 3). La API registra el IProductLookup real; los dias 5 y 8
-    /// se registran los clientes reales de IStockClient e IPaymentGateway DESPUES de esta llamada (la ultima registracion gana).
+    /// Registra el modulo con los FAKES de stock y pago como valor inicial (los usan los tests). La API y el worker registran los clientes
+    /// reales de IStockClient (HttpStockClient) e IPaymentGateway / IPaymentRefunds (gRPC) DESPUES de esta llamada: la ultima registracion gana.
     public static IServiceCollection AddPedidosModule(this IServiceCollection s, string cs) =>
         s.AddDbContext<PedidosDbContext>(o => o.UseNpgsql(cs))
          .AddScoped<IOrderRepository, EfOrderRepository>()
@@ -208,6 +208,6 @@ public static class PedidosModule
     // AddPedidosModule) no compra. Registrarlo en el worker rompia su arranque en Development, donde .NET valida las dependencias al construir.
     // La API lo registra en su Program.cs, junto con IProductLookup.
 
-    /// GET /orders/{id} ya esta (adelantado del dia 5 para el seguimiento). Admin de pedidos: dia 6. POST /orders: modo Async (dia 8) en Checkout:Mode.
+    /// Endpoints de pedidos: POST /orders (Checkout:Mode = Sync o Async), GET /orders/{id} (seguimiento) y los de administracion de pedidos.
     public static IEndpointRouteBuilder MapPedidosEndpoints(this IEndpointRouteBuilder v1) => v1.MapCheckoutEndpoints().MapAdminOrderEndpoints();
 }

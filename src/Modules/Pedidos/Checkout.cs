@@ -73,8 +73,8 @@ public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool 
 }
 
 /// Checkout. Dos modos (Checkout:Mode, ver CheckoutOptions):
-///  - Sync (por defecto, dias 3-7): crea el pedido, reserva stock, cobra y lo deja en su estado final dentro de la request.
-///  - Async (dia 8+): crea el pedido Pendiente, publica OrderRequested en RabbitMQ (con confirms) y devuelve 202; la SAGA
+///  - Sync (valor por defecto del codigo y de appsettings.json; el compose usa Async): crea el pedido, reserva stock, cobra y lo deja en su estado final dentro de la request.
+///  - Async (el del docker-compose): crea el pedido Pendiente, publica OrderRequested en RabbitMQ (con confirms) y devuelve 202; la SAGA
 ///    (reservar, cobrar, confirmar o compensar) la ejecuta el worker. Si no se puede publicar, el pedido queda Rechazado
 ///    (BrokerNoDisponible) y la API responde 503: no quedan pedidos huerfanos.
 /// Las compensaciones (liberar stock) siguen la logica de la SAGA documentada.
@@ -258,7 +258,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         try { await stock.ReleaseAsync(orderId, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Compensacion fallida: en la SAGA asincrona (dia 8+) esto deja el mensaje sin ack para reintentarlo.
+            // Compensacion fallida: en la SAGA asincrona esto deja el mensaje sin ack para reintentarlo.
             logger.LogError(ex, "No se pudo liberar el stock del pedido {OrderId}", orderId);
         }
     }

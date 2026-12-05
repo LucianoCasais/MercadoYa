@@ -8,7 +8,7 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Dia 8: checkout asincrono (Checkout:Mode = Async). La API crea el pedido Pendiente, publica OrderRequested y responde sin
+/// Checkout asincrono (Checkout:Mode = Async). La API crea el pedido Pendiente, publica OrderRequested y responde sin
 /// esperar a la SAGA; si RabbitMQ no confirma el mensaje, el pedido se rechaza (BrokerNoDisponible). Sin RabbitMQ real.
 public class CheckoutAsyncTests
 {

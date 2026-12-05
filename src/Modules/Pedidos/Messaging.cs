@@ -26,8 +26,8 @@ public interface IOrderPublisher
     Task PublishAsync(OrderRequested message, string correlationId, CancellationToken ct);
 }
 
-/// Como se procesa un pedido nuevo: Sync = la API hace todo en la request (dias 3-7); Async = la API solo crea el pedido
-/// Pendiente, publica OrderRequested y responde 202; la SAGA la ejecuta el worker (dia 9).
+/// Como se procesa un pedido nuevo: Sync = la API hace todo en la request; Async = la API solo crea el pedido
+/// Pendiente, publica OrderRequested y responde 202; la SAGA la ejecuta el worker.
 public enum CheckoutMode { Sync, Async }
 public sealed record CheckoutOptions(CheckoutMode Mode = CheckoutMode.Sync);
 

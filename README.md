@@ -58,7 +58,7 @@ Al terminar, la tienda queda en http://localhost:3000. Para entrar, los usuarios
 | PostgreSQL | `localhost:5432` | `mercadoya` / `mercadoya_dev` |
 | Payments (gRPC) | `localhost:5003` | Token de servicio de `orders-worker` |
 
-El checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`.
+Con Docker Compose el checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`. Si se corre la API con `dotnet run`, el valor de `appsettings.json` es `Sync`; para el modo asíncrono hay que definir `Checkout__Mode=Async` (y tener RabbitMQ y el worker).
 
 ### Comprobar que anda
 
@@ -146,7 +146,7 @@ Detalle de los flujos, la validación del token y las tareas comunes en [`docs/k
 |---|---|
 | Realm | `mercadoya`, auto-registro habilitado, email como usuario |
 | Roles | `admin` y `cliente` (rol por defecto: `cliente`) |
-| Client `web` | Público, Authorization Code + PKCE (S256), redirect `http://localhost:3000/*` |
+| Client `web` | Público, Authorization Code + PKCE (S256), redirect `http://localhost:3000/*` (y `http://localhost:4200/*` para `ng serve`) |
 | Client `orders-worker` | Confidencial, client credentials (secret de desarrollo en el realm) |
 | Audience | Mapper que agrega `mercadoya-api` al token de ambos clients |
 | Issuer | Fijo en `http://localhost:8081/realms/mercadoya` (`KC_HOSTNAME`); los servicios descubren las claves por `http://keycloak:8080` |

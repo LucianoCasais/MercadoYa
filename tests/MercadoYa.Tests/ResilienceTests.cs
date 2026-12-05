@@ -6,7 +6,7 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Dia 10: Polly en las llamadas del worker a stock y pagos (reintentos, circuit breaker y timeout por intento).
+/// Polly en las llamadas del worker a stock y pagos (reintentos, circuit breaker y timeout por intento).
 /// Con tiempos cortos para que corran en milisegundos; los valores reales (5 s, 3 reintentos, 30 s) estan en ResilienceOptions.Default.
 public class ResilienceTests
 {

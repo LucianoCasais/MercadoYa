@@ -100,7 +100,7 @@ services:
       RabbitMq__Host: rabbitmq
       RabbitMq__User: mercadoya
       RabbitMq__Password: ${RABBITMQ_PASSWORD:-mercadoya_dev}
-      # Cliente HTTP de stock de la API (dia 5): se llama a si misma con el token de orders-worker. El worker pisa Api__BaseUrl.
+      # Cliente HTTP de stock de la API: se llama a si misma con el token de orders-worker. El worker pisa Api__BaseUrl.
       Api__BaseUrl: http://localhost:8080
       Keycloak__TokenUrl: http://keycloak:8080/realms/mercadoya/protocol/openid-connect/token
       Keycloak__ClientId: orders-worker

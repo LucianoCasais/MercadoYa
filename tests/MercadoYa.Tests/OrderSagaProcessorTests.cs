@@ -7,8 +7,8 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Dia 9: SAGA del worker (reservar stock, cobrar, confirmar o compensar), idempotencia y mensajes a la DLQ. Sin RabbitMQ ni BD:
-/// el consumidor solo traduce MessageDisposition a ack / nack, la logica esta en OrderSagaProcessor.
+/// SAGA del worker (reservar stock, cobrar, confirmar o compensar), idempotencia y mensajes a la DLQ. Sin RabbitMQ ni BD:
+/// El consumidor solo traduce MessageDisposition a ack / nack, la logica esta en OrderSagaProcessor.
 public class OrderSagaProcessorTests
 {
     // ---- dobles de prueba ----

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace MercadoYa.Modules.Pedidos;
 
 /// Cliente HTTP real del stock: llama a /internal/v1/stock/** de la API con el token de servicio de `orders-worker`.
-/// Hoy lo usa el checkout sincrono (la API se llama a si misma); desde el dia 9 lo usa el worker. Misma interfaz que el fake.
+/// Lo usa el checkout sincrono y la cancelacion del admin (la API se llama a si misma) y la SAGA del worker. Misma interfaz que el fake.
 /// - Reservar: 200 = reservado (tambien si ya estaba reservado), 409 = sin stock; cualquier otra respuesta lanza excepcion
 ///   (el CheckoutService la traduce a StockNoDisponible).
 /// - Liberar: idempotente; si la respuesta no es exitosa lanza excepcion.

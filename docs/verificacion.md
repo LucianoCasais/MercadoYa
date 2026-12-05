@@ -9,7 +9,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 03/12 sobre el sistema recién levantado (después se agregaron la 9d y la 9e, cancelar sin motivo y motivo en el historial, que quedan por correr), y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 04/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ y largos de texto), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 03/12/2026 sobre el sistema recién levantado de cero, 31 de 31 OK.
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 04/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -114,13 +114,13 @@ Para repetirla a mano conviene este orden, porque algunos puntos dependen de dat
 | 1 | Catálogo sin sesión, búsqueda, paginación, detalle (precio, stock, descripción) y web en `:3000` | 24 productos; las rutas de Angular responden |
 | 1b | Carga del catálogo < 3 s (acta) | 887 ms recién levantado, 35 ms desde la caché |
 | 2 | Comprar sin sesión | 401 |
-| 3 | Compra normal | 202 Pendiente → Confirmado; el stock baja 1 |
+| 3 | Compra normal | 202 Pendiente → Confirmado; el stock baja 1; el pedido guarda la forma de entrega y el contacto; sin datos de entrega la API responde 400 y no mueve el stock |
 | 4 | Cliente en el admin | 403 |
 | 5 | Compra de $ 9,99 (una unidad) | Rechazado (PagoFallido); el stock vuelve |
-| 6 | El admin ve los pedidos | Con su estado |
+| 6 | El admin ve los pedidos | Con su estado, la forma de entrega, el teléfono y el email |
 | 7 | Alta, edición y baja de un producto | La tienda refleja cada cambio |
 | 8 | Ajuste de stock +5 | Cambia el stock, queda el movimiento `Ajuste` y el historial de stock lo muestra primero, firmado por el admin y con el stock que quedó |
-| 9 | Entregado y Cancelado | Cancelar devuelve el cobro y libera el stock; un pedido Entregado ya no se puede cancelar (409) |
+| 9 | Entregado y Cancelado | Cancelar libera el stock; un pedido Entregado ya no se puede cancelar (409); cancelar sin motivo da 400; el historial dice quién canceló y por qué |
 | 10 | Dos compras del último stock | Una Confirmada y una Rechazada (SinStock); stock 0 |
 | 11 | Payments caído | Rechazado (PagoNoDisponible); el stock vuelve |
 | 12 | RabbitMQ caído | 503 y el pedido queda Rechazado (BrokerNoDisponible) |
