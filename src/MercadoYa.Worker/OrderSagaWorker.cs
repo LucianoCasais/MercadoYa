@@ -7,11 +7,15 @@ using RabbitMQ.Client.Events;
 namespace MercadoYa.Worker;
 
 /// Consumidor RabbitMQ de la SAGA del checkout (ver OrderSagaProcessor para la logica y docs/secuencia-checkout-saga.md).
-///  - Cola `orders` (quorum, creada por infra/rabbitmq/definitions.json), prefetch 1 y ack manual: un mensaje a la vez por replica.
-///    Se pueden levantar varias replicas del worker (docker compose up --scale worker=2): RabbitMQ reparte los mensajes y el
-///    UPDATE condicional del pedido evita que dos replicas lo finalicen dos veces.
+///  - Cola `orders` (quorum, creada por infra/rabbitmq/definitions.json), ack manual y prefetch 10. El worker procesa UN mensaje a la
+///    vez (el consumidor despacha de a uno); el prefetch deja que los mensajes que esperan para volver a la cola (ver abajo) no ocupen
+///    el lugar de los demas. Se pueden levantar varias replicas del worker (docker compose up --scale worker=2): RabbitMQ reparte los
+///    mensajes y el UPDATE condicional del pedido evita que dos replicas lo finalicen dos veces.
 ///  - Ack solo despues de dejar el pedido en su estado final. Si el worker muere a mitad de camino, RabbitMQ reentrega.
-///  - Requeue (fallo transitorio) -> basic.reject con requeue; tras x-delivery-limit (5) el mensaje pasa al DLX y queda en `orders.dead`.
+///  - Requeue (fallo transitorio) -> pausa de 10 s y basic.reject con requeue; tras x-delivery-limit (5) el mensaje pasa al DLX y queda
+///    en `orders.dead`. La pausa NO bloquea al worker: corre aparte, con el mensaje todavia sin confirmar, y mientras tanto el worker
+///    atiende los demas pedidos. (Esperarla dentro del handler con prefetch 1 dejaba al worker ocupado ~50 s por cada pedido que no
+///    se podia compensar, por ejemplo una devolucion con Payments caido, y los pedidos que venian detras esperaban.)
 ///    Se usa reject y NO nack: desde RabbitMQ 4.3 un basic.nack con requeue no suma al limite de entregas (el mensaje se reintentaria
 ///    para siempre), mientras que basic.reject si cuenta como intento fallido.
 ///  - Si RabbitMQ no esta disponible al arrancar (o se cae) el worker reintenta conectarse cada 5 s; la libreria recupera sola
@@ -22,6 +26,8 @@ public sealed class OrderSagaWorker(IServiceScopeFactory scopes, RabbitMqOptions
     /// Pausa antes de devolver un mensaje a la cola. Con x-delivery-limit 5 son ~50 s de margen, mas que los 30 s que el circuit breaker
     /// de stock queda abierto: asi una caida corta del stock no manda pedidos a orders.dead.
     public static readonly TimeSpan DefaultRequeueDelay = TimeSpan.FromSeconds(10);
+    /// Mensajes que RabbitMQ puede dar a una replica sin confirmar: los que se procesan (uno a la vez) mas los que esperan su pausa.
+    public const ushort PrefetchCount = 10;
 
     /// Los tests de integracion la acortan (requeueDelay); en produccion queda el valor por defecto.
     private TimeSpan RequeueDelay => requeueDelay ?? DefaultRequeueDelay;
@@ -64,17 +70,19 @@ public sealed class OrderSagaWorker(IServiceScopeFactory scopes, RabbitMqOptions
         };
         await using var connection = await factory.CreateConnectionAsync(ct);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: ct);
-        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 1, global: false, cancellationToken: ct);
+        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: PrefetchCount, global: false, cancellationToken: ct);
 
+        // Las respuestas al broker (ack / reject) salen del handler y de las pausas pendientes: se hacen de a una por canal.
+        var settle = new SemaphoreSlim(1, 1);
         var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, delivery) => OnMessageAsync(channel, delivery, ct);
+        consumer.ReceivedAsync += (_, delivery) => OnMessageAsync(channel, settle, delivery, ct);
         await channel.BasicConsumeAsync(RabbitTopology.Queue, autoAck: false, consumer, ct);
-        logger.LogInformation("OrderSagaWorker consumiendo la cola {Queue} (prefetch 1, ack manual)", RabbitTopology.Queue);
+        logger.LogInformation("OrderSagaWorker consumiendo la cola {Queue} (prefetch {Prefetch}, ack manual)", RabbitTopology.Queue, PrefetchCount);
 
         await Task.Delay(Timeout.Infinite, ct);   // la conexion y el consumidor se recuperan solos; se sale al detener el host
     }
 
-    private async Task OnMessageAsync(IChannel channel, BasicDeliverEventArgs delivery, CancellationToken ct)
+    private async Task OnMessageAsync(IChannel channel, SemaphoreSlim settle, BasicDeliverEventArgs delivery, CancellationToken ct)
     {
         var correlationId = ReadCorrelationId(delivery.BasicProperties);
         using var correlation = CorrelationContext.Begin(CorrelationContext.FromIncoming(correlationId));   // viaja al stock (HTTP) y a Payments (gRPC)
@@ -102,14 +110,15 @@ public sealed class OrderSagaWorker(IServiceScopeFactory scopes, RabbitMqOptions
             switch (disposition)
             {
                 case MessageDisposition.Ack:
-                    await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, ct);
+                    await SettleAsync(settle, c => channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, c).AsTask(), ct);
                     break;
                 case MessageDisposition.DeadLetter:
-                    await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, ct);   // -> DLX orders.dlx -> orders.dead
+                    await SettleAsync(settle, c => channel.BasicRejectAsync(delivery.DeliveryTag, requeue: false, c).AsTask(), ct);   // -> DLX orders.dlx -> orders.dead
                     break;
                 default:
-                    await Task.Delay(RequeueDelay, ct);
-                    await channel.BasicRejectAsync(delivery.DeliveryTag, requeue: true, ct);   // cuenta como entrega fallida (x-delivery-limit)
+                    // No se espera aca: el mensaje sigue sin confirmar (ocupa un lugar del prefetch, no al worker) y vuelve a la cola cuando
+                    // pasa la pausa. Mientras tanto el worker sigue con los demas pedidos.
+                    _ = RequeueLaterAsync(channel, settle, delivery.DeliveryTag, ct);
                     break;
             }
         }
@@ -119,6 +128,30 @@ public sealed class OrderSagaWorker(IServiceScopeFactory scopes, RabbitMqOptions
             // Canal cerrado justo ahora: el mensaje sin ack vuelve a la cola y la SAGA es idempotente, no se pierde nada.
             logger.LogWarning(ex, "No se pudo confirmar ({Disposition}) el mensaje; RabbitMQ lo reentregara", disposition);
         }
+    }
+
+    /// Devuelve el mensaje a la cola despues de la pausa. Si el worker se apaga o el canal se cierra en el medio, el mensaje sin confirmar
+    /// vuelve solo a la cola (RabbitMQ lo reentrega) y la SAGA es idempotente, asi que no se pierde nada.
+    private async Task RequeueLaterAsync(IChannel channel, SemaphoreSlim settle, ulong deliveryTag, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(RequeueDelay, ct);
+            await SettleAsync(settle, c => channel.BasicRejectAsync(deliveryTag, requeue: true, c).AsTask(), ct);   // cuenta como entrega fallida (x-delivery-limit)
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "No se pudo devolver el mensaje a la cola; RabbitMQ lo reentregara");
+        }
+    }
+
+    /// ack / reject de a uno por canal (los envian el handler y las pausas pendientes, que corren en hilos distintos).
+    private static async Task SettleAsync(SemaphoreSlim settle, Func<CancellationToken, Task> send, CancellationToken ct)
+    {
+        await settle.WaitAsync(ct);
+        try { await send(ct); }
+        finally { settle.Release(); }
     }
 
     /// El publisher manda el id de correlacion en el header X-Correlation-Id (llega como bytes) y tambien en CorrelationId.

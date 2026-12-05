@@ -55,7 +55,7 @@ Los módulos se comunican por interfaces y por identificadores, nunca consultand
 | 3 | api → Keycloak | HTTP (JWKS / discovery) | — | Obtener claves para validar firma, issuer y audience |
 | 4 | api → PostgreSQL | TCP (EF Core) | Usuario de BD | Persistencia de catálogo, inventario y pedidos |
 | 5 | api → RabbitMQ | AMQP (publisher confirms) | Usuario del broker | Publicar `OrderRequested` |
-| 6 | RabbitMQ → worker | AMQP (consumo con ack manual, prefetch 1) | Usuario del broker | Entregar pedidos a procesar |
+| 6 | RabbitMQ → worker | AMQP (consumo con ack manual, prefetch 10) | Usuario del broker | Entregar pedidos a procesar |
 | 7 | worker → Keycloak | HTTP (client credentials) | Client `orders-worker` | Obtener token de servicio |
 | 8 | worker → api | HTTP (`/internal/v1/stock/**`) | Bearer del client `orders-worker` (claim `azp`) | Reservar, confirmar y liberar stock |
 | 9 | worker → payments | gRPC (`ChargeOrder`) | Bearer del client `orders-worker` | Cobrar el pedido |

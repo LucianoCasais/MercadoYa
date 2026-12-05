@@ -833,7 +833,7 @@
     },
     "/api/v1/admin/orders/{id}/status": {
       "patch": {
-        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado`. Cancelar exige `note` (el motivo, de 3 a 200 caracteres), devuelve el cobro y libera el stock reservado; si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar. El cambio se hace con el pedido bloqueado: si dos personas lo cambian a la vez, la segunda recibe 409 (el pedido ya cambió de estado, o sigue en uso por otro cambio). Cualquier otro cambio también responde 409. El historial guarda quién lo hizo (nombre e id de su token) y el motivo.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado`. Cancelar exige `note` (el motivo), devuelve el cobro y libera el stock reservado; toda `note` que se mande, al cancelar o al entregar, debe tener de 3 a 200 caracteres (si no, responde 400 y no se toca nada); si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar. El cambio se hace con el pedido bloqueado: si dos personas lo cambian a la vez, la segunda recibe 409 (el pedido ya cambió de estado, o sigue en uso por otro cambio). Cualquier otro cambio también responde 409. El historial guarda quién lo hizo (nombre e id de su token) y el motivo.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",

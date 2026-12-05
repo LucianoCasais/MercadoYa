@@ -66,7 +66,7 @@ sequenceDiagram
         API-->>C: estado actual
     end
 
-    MQ->>W: entregar OrderRequested (prefetch 1)
+    MQ->>W: entregar OrderRequested (prefetch 10)
     W->>DB: leer pedido
     Note over W,DB: Si el pedido ya no esta Pendiente - ack y fin (mensaje duplicado)
 
@@ -276,7 +276,7 @@ Implementada con Polly (`Resilience.cs`). Un mismo pipeline, compartido por todo
 | Pago caído (reintentos agotados o circuito abierto) | `PagoNoDisponible`: se libera el stock y se rechaza el pedido |
 | Stock caído | `StockNoDisponible`; si la liberación falla se reencola (pausa de 10 s) |
 | Ack del mensaje | Manual, solo al llegar a un estado final del flujo |
-| Consumo | `prefetch 1`; 2 réplicas del worker como consumidores competidores (`deploy.replicas` en `docker-compose.yml`) |
+| Consumo | `prefetch 10` y un mensaje a la vez dentro de cada réplica; 2 réplicas del worker como consumidores competidores (`deploy.replicas` en `docker-compose.yml`) |
 
 Los cambios de estado del pedido son condicionales (`UPDATE ... WHERE Status = 'Pendiente'`), así que dos réplicas que reciban el mismo pedido no lo finalizan dos veces.
 

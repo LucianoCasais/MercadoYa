@@ -54,6 +54,32 @@ La API valida primero y responde 400 con un mensaje por campo; la tabla es la ú
 | `UNIQUE (UserId, IdempotencyKey)` | `Order` | Un doble clic o un reintento no crea dos pedidos |
 | Cancelar exige motivo | `OrderStatusHistory` | `Note` obligatoria (3 a 200 caracteres) cuando `ToStatus = 'Cancelado'` |
 
+### Cómo cuenta la API los textos (igual que PostgreSQL)
+
+PostgreSQL cuenta **caracteres** (`char_length`, `varchar(n)`); .NET `string.Length` cuenta unidades UTF-16, y un emoji ocupa 2. Si la API midiera con `.Length`, un motivo de `🙂🙂` (2 caracteres) pasaría el mínimo de 3, la base lo rechazaría y la API respondería 500. Por eso todos los largos de texto del módulo usan `PgText.Length` (en `MercadoYa.Shared`), que cuenta caracteres, y `PgText.Truncate` nunca corta un emoji a la mitad.
+
+| Texto | Regla | Observaciones |
+|---|---|---|
+| Motivo (`note`) al cancelar o entregar | 3 a 200 caracteres **si se manda**; obligatorio solo al cancelar | El CHECK de `Note` vale para cualquier cambio, no solo cancelar: `ok` al entregar también se rechaza (400) |
+| Dirección de envío | 5 a 200 caracteres | Se admiten saltos de línea y tabulaciones |
+| Teléfono / email | máximos de 30 / 150 caracteres, más forma | |
+| Cualquier texto | sin `U+0000` ni otros caracteres de control (salvo tab y salto de línea) ni unidades UTF-16 sueltas | PostgreSQL no guarda NUL ni UTF-8 inválido: sin esta regla sería un 500 al guardar |
+| Nombres (token, actor, comprador) | se limpian y se recortan a 150 caracteres con valor por defecto | No se rechazan: vienen del token, no del formulario |
+
+`TextParityStoreTests` comprueba contra la base real la propiedad que importa: **todo texto que la API acepta, la tabla también lo guarda** (emojis, espacios Unicode, NUL, controles, unidades sueltas). Que la API sea más estricta que la tabla no es un error; lo contrario sí.
+
+### Orden de los efectos al cambiar el estado desde el admin
+
+Cancelar toca tres cosas: el pedido, el cobro (devolución) y el stock. La devolución del cobro **no se puede deshacer**, así que se hace **después** de que la base aceptó el cambio:
+
+1. Se valida el estado y el motivo (400 si algo no cumple; no se toca nada).
+2. Se abre la transacción y se bloquea el pedido (`SELECT … FOR UPDATE`).
+3. Se escribe el cambio en la transacción **sin confirmarla** (`SaveAsync`): acá disparan los CHECK de la tabla.
+4. Recién entonces se devuelve el cobro y se libera el stock.
+5. Se confirma la transacción.
+
+Si la base rechaza el paso 3, no se devolvió nada. Si la devolución falla (Pagos caído), la transacción se descarta y el pedido sigue Confirmado: se puede reintentar y es idempotente. Riesgo residual: que falle el `COMMIT` mismo después de devolver el cobro (una caída de la base justo en ese instante, no una regla de datos); el reintento de la cancelación lo deja consistente.
+
 ## 3. Índices: qué consulta usa cada uno
 
 Cada índice existe porque lo usa una consulta real (cada índice extra encarece cada alta de pedido y cada cambio de estado). PostgreSQL **no** indexa solo las claves foráneas, así que también se indica qué pasa con cada una.

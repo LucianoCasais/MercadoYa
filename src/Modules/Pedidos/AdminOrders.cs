@@ -9,8 +9,8 @@ namespace MercadoYa.Modules.Pedidos;
 public sealed record AdminOrderSummary(Guid Id, string BuyerName, string Status, string? Reason, long TotalCents,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int ItemCount, string DeliveryMethod);
 public sealed record AdminOrderPage(IReadOnlyList<AdminOrderSummary> Items, int Page, int PageSize, int Total);
-/// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado". Note es el motivo: obligatorio al cancelar (3 a 200
-/// caracteres) y opcional al marcar como entregado.
+/// PATCH /admin/orders/{id}/status. Solo se aceptan "Entregado" y "Cancelado". Note es el motivo: obligatorio al cancelar y opcional al
+/// marcar como entregado; si se manda, en los dos casos debe tener de 3 a 200 caracteres (los mismos limites que el CHECK de la tabla).
 public sealed record ChangeOrderStatusRequest(string? Status, string? Note = null);
 /// Una fila del historial de estados (GET /admin/orders/{id}/history). From es null en el alta del pedido; ActorType es Cliente,
 /// Admin o Sistema, ActorName el nombre de la persona o del componente, ActorId el id de Keycloak de la persona (null si lo hizo el
@@ -38,7 +38,11 @@ public interface IAdminOrderRepository
 public interface IOrderChange : IAsyncDisposable
 {
     Order Order { get; }
-    /// Guarda lo que se le hizo al pedido (estado e historial) y suelta el bloqueo.
+    /// Escribe lo que se le hizo al pedido (estado e historial) DENTRO de la transaccion, sin confirmarla: la base aplica ahora todas
+    /// sus restricciones. Si algo no cumple, lanza la excepcion y se descarta todo con la liberacion del resultado. Se llama antes de
+    /// devolver el cobro o liberar el stock, que no se pueden deshacer: asi ninguna restriccion puede fallar despues de esos efectos.
+    Task SaveAsync(CancellationToken ct);
+    /// Confirma la transaccion (guardando antes lo que falte) y suelta el bloqueo.
     Task CommitAsync(CancellationToken ct);
 }
 
@@ -100,19 +104,40 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             h.ActorType.ToString(), h.ActorName, h.ActorId, h.Note, h.CreatedAt)).ToList();
     }
 
+    /// Regla de la nota (el motivo): vacia o solo espacios = sin nota (clean null, valido); si no, sin espacios sobrantes, de 3 a 200
+    /// CARACTERES (un emoji cuenta uno, como en la base) y texto que la base pueda guardar. Es exactamente el CHECK de
+    /// OrderStatusHistory.Note, y vale para toda nota que se mande, no solo al cancelar. Publica porque un test la compara con la tabla.
+    public static bool TryCleanNote(string? note, out string? clean, out string? error)
+    {
+        clean = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(note)) return true;
+        var trimmed = note.Trim();
+        var length = PgText.Length(trimmed);
+        if (!PgText.IsSafe(trimmed) || length < OrderActor.MinNoteLength || length > OrderActor.MaxNoteLength)
+        {
+            error = $"El motivo debe tener de {OrderActor.MinNoteLength} a {OrderActor.MaxNoteLength} caracteres y no puede incluir caracteres de control.";
+            return false;
+        }
+        clean = trimmed;
+        return true;
+    }
+
     /// adminName y adminId salen del token del admin y quedan en el historial del pedido. note es el motivo: al cancelar es
-    /// obligatorio (3 a 200 caracteres); al marcar como entregado es opcional.
+    /// obligatorio; al marcar como entregado es opcional. Si se manda, de 3 a 200 caracteres (contados como la base).
+    /// Orden: 1) se valida todo (la nota exactamente como la tabla); 2) con el pedido bloqueado se registra el cambio en la transaccion
+    /// y la base lo valida; 3) recien ahi se devuelve el cobro y se libera el stock; 4) se confirma. Los pasos 3 son los que no se pueden
+    /// deshacer, asi que van despues de todo lo que podia fallar por datos.
     public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct,
         string? adminName = null, string? adminId = null, string? note = null)
     {
         if (!TryParseStatus(requested, out var to) || to is not (OrderStatus.Entregado or OrderStatus.Cancelado))
             return new(ChangeStatusOutcome.InvalidStatus, Detail: "El estado debe ser Entregado o Cancelado.");
 
-        var cleanNote = OrderActor.CleanNote(note);
-        if (to == OrderStatus.Cancelado && (cleanNote is null || cleanNote.Length < OrderActor.MinNoteLength))
+        if (!TryCleanNote(note, out var cleanNote, out var noteError))
+            return new(ChangeStatusOutcome.InvalidNote, Detail: noteError);
+        if (to == OrderStatus.Cancelado && cleanNote is null)
             return new(ChangeStatusOutcome.InvalidNote, Detail: $"Para cancelar un pedido hay que indicar el motivo ({OrderActor.MinNoteLength} a {OrderActor.MaxNoteLength} caracteres).");
-        if (note is not null && note.Trim().Length > OrderActor.MaxNoteLength)
-            return new(ChangeStatusOutcome.InvalidNote, Detail: $"El motivo admite hasta {OrderActor.MaxNoteLength} caracteres.");
 
         IOrderChange? change;
         try { change = await orders.BeginChangeAsync(orderId, ct); }
@@ -128,6 +153,12 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             return new(ChangeStatusOutcome.InvalidTransition,
                 Detail: $"El pedido esta {order.Status}; solo un pedido Confirmado puede pasar a {to}.");
 
+        // El cambio se escribe en la transaccion ANTES de tocar la plata o el stock: si la base lo rechaza (una restriccion que la API no
+        // previo) se lanza aca, con el cobro y el stock intactos. Si despues falla una devolucion, se libera el resultado sin confirmar y
+        // la base descarta el cambio: el pedido sigue Confirmado, como antes de empezar.
+        order.TryTransition(to, actor: OrderActor.Admin(adminName, adminId), note: cleanNote);
+        await change.SaveAsync(ct);
+
         if (to == OrderStatus.Cancelado)
         {
             if (await RefundAsync(order, ct) is { } refundFailure) return refundFailure;
@@ -140,7 +171,6 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             }
         }
 
-        order.TryTransition(to, actor: OrderActor.Admin(adminName, adminId), note: cleanNote);
         await change.CommitAsync(ct);
         return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order));
     }

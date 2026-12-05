@@ -65,7 +65,7 @@ El checkout publica **un solo tipo de mensaje**, `OrderRequested`, y un worker l
 
 | Opción | Valor | Por qué |
 |---|---|---|
-| `prefetch` | **1** | Un mensaje a la vez por réplica: reparto parejo entre réplicas y un pedido no espera detrás de otro dentro del mismo worker |
+| `prefetch` | **10** | Cada réplica retiene hasta 10 mensajes sin confirmar, pero **procesa de a uno** (el consumidor despacha con concurrencia 1). Los hasta 9 restantes son los que esperan su turno o su pausa de reencolado; sin ese margen, un mensaje en pausa ocuparía el único lugar y frenaría a todos los demás |
 | Confirmación | **Manual** (`autoAck: false`) | El `ack` se envía solo después de dejar el pedido en un estado final. Si el worker cae a mitad, RabbitMQ reentrega el mensaje |
 | Réplicas | **2** (`deploy.replicas` en `docker-compose.yml`) | Consumidores competidores sobre la misma cola. Se puede cambiar al vuelo: `docker compose up -d --scale worker=3` |
 | Reconexión | Cada **5 s** | Si RabbitMQ no está al arrancar o se cae, el worker reintenta; además la librería recupera sola la conexión y el consumidor ante cortes cortos |
@@ -78,10 +78,12 @@ Al terminar de procesarlo, la SAGA devuelve una de tres decisiones y el worker r
 | Decisión | Cuándo ocurre | Llamada al broker | Resultado |
 |---|---|---|---|
 | **Ack** | El pedido llegó a un estado final (Confirmado o Rechazado, con la compensación hecha), o ya estaba finalizado (mensaje duplicado) | `basic.ack` | El mensaje sale de la cola |
-| **Requeue** | Falla transitoria: la base no responde, la liberación de stock no pudo hacerse | Pausa de **10 s** y `basic.reject` con `requeue: true` | Vuelve a la cola; cuenta como entrega fallida |
+| **Requeue** | Falla transitoria: la base no responde, la liberación de stock no pudo hacerse | Pausa de **10 s** y `basic.reject` con `requeue: true`. La pausa corre **aparte** del procesamiento: el worker sigue con el mensaje siguiente mientras tanto | Vuelve a la cola; cuenta como entrega fallida |
 | **DeadLetter** | El mensaje nunca va a poder procesarse: JSON roto, sin `orderId` o pedido inexistente | `basic.reject` con `requeue: false` | Va directo a `orders.dead` por el DLX, sin reintentos |
 
 **Reintentos acotados.** Cada devolución a la cola cuenta una entrega. Al llegar a `x-delivery-limit: 5`, RabbitMQ manda el mensaje solo a `orders.dlx` y de ahí a `orders.dead`. Con la pausa de 10 s son unos **50 s** de margen, más que los 30 s que el circuit breaker del stock queda abierto: una caída corta no manda pedidos a la cola de muertos.
+
+**La pausa no frena a los demás pedidos.** El `ack` o el `reject` de un mensaje en pausa ocupa uno de los 10 lugares del prefetch, pero no el hilo del worker: los pedidos que llegan detrás se procesan normalmente. Como el cliente de RabbitMQ no admite enviar `ack`/`reject` por el mismo canal desde dos tareas a la vez, todas las respuestas pasan por un semáforo. Está comprobado en `Un_mensaje_que_espera_para_volver_a_la_cola_no_frena_a_los_demas_pedidos` (pausa de 20 s, el segundo pedido se confirma en menos de 10 s). Límite que sigue vigente: si hay más de 10 mensajes en pausa en una misma réplica, los nuevos esperan a que alguno se libere.
 
 **Por qué `reject` y no `nack`.** Desde RabbitMQ 4.3, un `basic.nack` con requeue **no suma** al límite de entregas, así que el mensaje se reintentaría para siempre. `basic.reject` sí cuenta como intento fallido. Está comprobado en `Si_la_compensacion_nunca_funciona_...`, que verifica que el mensaje termina en `orders.dead` tras 5 entregas.
 

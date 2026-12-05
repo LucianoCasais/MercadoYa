@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MercadoYa.Shared;
 
 namespace MercadoYa.Modules.Pedidos;
 
@@ -45,7 +46,9 @@ public sealed record DeliveryInfo(DeliveryMethod Method, string? Address, string
         if (m == DeliveryMethod.Envio)
         {
             cleanAddress = address?.Trim();
-            if (string.IsNullOrEmpty(cleanAddress) || cleanAddress.Length < MinAddressLength || cleanAddress.Length > MaxAddressLength)
+            // Los largos se miden como la base (caracteres, no unidades UTF-16): "🏠🏠🏠" tiene 3 caracteres aunque .Length diga 6.
+            if (string.IsNullOrEmpty(cleanAddress) || !PgText.IsSafe(cleanAddress)
+                || PgText.Length(cleanAddress) < MinAddressLength || PgText.Length(cleanAddress) > MaxAddressLength)
             {
                 error = $"Para el envío hay que indicar la dirección de entrega ({MinAddressLength} a {MaxAddressLength} caracteres).";
                 return null;
@@ -54,14 +57,14 @@ public sealed record DeliveryInfo(DeliveryMethod Method, string? Address, string
 
         var cleanPhone = phone?.Trim() ?? "";
         var digits = cleanPhone.Count(char.IsAsciiDigit);
-        if (cleanPhone.Length > MaxPhoneLength || !PhoneChars.IsMatch(cleanPhone) || digits < MinPhoneDigits || digits > MaxPhoneDigits)
+        if (PgText.Length(cleanPhone) > MaxPhoneLength || !PhoneChars.IsMatch(cleanPhone) || digits < MinPhoneDigits || digits > MaxPhoneDigits)
         {
             error = $"Indicá un teléfono de contacto válido ({MinPhoneDigits} a {MaxPhoneDigits} dígitos; se admiten espacios, guiones, paréntesis y un + inicial).";
             return null;
         }
 
         var cleanEmail = email?.Trim() ?? "";
-        if (cleanEmail.Length > MaxEmailLength || !EmailShape.IsMatch(cleanEmail))
+        if (!PgText.IsSafe(cleanEmail) || PgText.Length(cleanEmail) > MaxEmailLength || !EmailShape.IsMatch(cleanEmail))
         {
             error = $"Indicá un email de contacto válido (por ejemplo nombre@dominio.com, hasta {MaxEmailLength} caracteres).";
             return null;

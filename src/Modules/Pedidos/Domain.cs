@@ -80,27 +80,25 @@ public sealed record OrderActor(OrderActorType Type, string Name, string? Id = n
     public static OrderActor Cliente(string? name, string? id = null) => new(OrderActorType.Cliente, Named(name, "Cliente"), PersonId(id));
     public static OrderActor Admin(string? name, string? id = null) => new(OrderActorType.Admin, Named(name, "Admin"), PersonId(id));
 
-    /// Nota sin espacios sobrantes y recortada al maximo de la columna; null si queda vacia.
+    /// Nota sin espacios sobrantes ni caracteres que la base no guarda, recortada al maximo de la columna (en caracteres, como la base);
+    /// null si queda vacia. La API valida la nota antes (AdminOrderService); esto es la ultima defensa.
     public static string? CleanNote(string? note)
     {
-        var t = note?.Trim();
-        if (string.IsNullOrEmpty(t)) return null;
-        return t.Length > MaxNoteLength ? t[..MaxNoteLength] : t;
+        var t = PgText.Truncate(PgText.Sanitize(note).Trim(), MaxNoteLength);
+        return t.Length == 0 ? null : t;
     }
 
     private static string Named(string? name, string fallback)
     {
-        var t = name?.Trim();
-        if (string.IsNullOrEmpty(t)) return fallback;
-        return t.Length > MaxNameLength ? t[..MaxNameLength] : t;
+        var t = PgText.Truncate(PgText.Sanitize(name).Trim(), MaxNameLength);
+        return t.Length == 0 ? fallback : t;
     }
 
     /// Una persona siempre lleva id (la tabla lo exige): si el token no lo trajo figura "desconocido", como en TokenUser.
     private static string PersonId(string? id)
     {
-        var t = id?.Trim();
-        if (string.IsNullOrEmpty(t)) return "desconocido";
-        return t.Length > MaxIdLength ? t[..MaxIdLength] : t;
+        var t = PgText.Truncate(PgText.Sanitize(id).Trim(), MaxIdLength);
+        return t.Length == 0 ? "desconocido" : t;
     }
 }
 

@@ -169,9 +169,11 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
     {
         public Order Order => order;
 
+        public Task SaveAsync(CancellationToken ct) => db.SaveChangesAsync(ct);   // dentro de la transaccion abierta: la base valida los CHECK ahora
+
         public async Task CommitAsync(CancellationToken ct)
         {
-            await db.SaveChangesAsync(ct);
+            await db.SaveChangesAsync(ct);   // sin cambios pendientes no hace nada; guarda lo que falte si no se llamo a SaveAsync
             await tx.CommitAsync(ct);
         }
 
@@ -201,8 +203,10 @@ public static class PedidosModule
          .AddScoped<OrderSagaProcessor>()
          .AddScoped<IStockClient, FakeStockClient>()
          .AddScoped<IPaymentGateway, FakePaymentGateway>()
-         .AddScoped<IPaymentRefunds, FakePaymentRefunds>()
-         .AddScoped<CheckoutService>();
+         .AddScoped<IPaymentRefunds, FakePaymentRefunds>();
+    // CheckoutService NO se registra aca: necesita IProductLookup (el catalogo), que solo existe en la API, y el worker (que tambien llama a
+    // AddPedidosModule) no compra. Registrarlo en el worker rompia su arranque en Development, donde .NET valida las dependencias al construir.
+    // La API lo registra en su Program.cs, junto con IProductLookup.
 
     /// GET /orders/{id} ya esta (adelantado del dia 5 para el seguimiento). Admin de pedidos: dia 6. POST /orders: modo Async (dia 8) en Checkout:Mode.
     public static IEndpointRouteBuilder MapPedidosEndpoints(this IEndpointRouteBuilder v1) => v1.MapCheckoutEndpoints().MapAdminOrderEndpoints();

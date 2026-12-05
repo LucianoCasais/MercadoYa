@@ -1,3 +1,4 @@
+using System.Reflection;
 using MercadoYa.Modules.Pedidos;
 using MercadoYa.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,6 +13,10 @@ public class AdminOrderServiceTests
     {
         private readonly Dictionary<Guid, SemaphoreSlim> locks = orders.ToDictionary(o => o.Id, _ => new SemaphoreSlim(1, 1));
         public int Saves { get; private set; }
+        /// Cuantas veces se escribio dentro de la transaccion (SaveAsync) antes de confirmar.
+        public int Flushes { get; private set; }
+        /// Simula que la base rechaza lo que se escribe (una restriccion que la API no previo): SaveAsync lanza.
+        public bool SaveFails { get; set; }
         /// Simula que la espera del bloqueo pasa de 30 s.
         public bool LockTimesOut { get; set; }
         public Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct)
@@ -33,14 +38,48 @@ public class AdminOrderServiceTests
             return new Change(this, order, locks[orderId]);
         }
 
-        private sealed class Change(InMemoryAdminOrders repo, Order order, SemaphoreSlim gate) : IOrderChange
+        /// Una transaccion: lo que se le hace al pedido solo queda si se llega a CommitAsync; si se libera antes, el pedido vuelve a como
+        /// estaba (como el rollback de la base). El doble guarda una copia del estado al abrir y la restaura.
+        private sealed class Change : IOrderChange
         {
-            private bool released;
-            public Order Order => order;
-            public Task CommitAsync(CancellationToken ct) { repo.Saves++; return Task.CompletedTask; }
+            private static readonly MethodInfo ShallowCopy = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            private static readonly FieldInfo[] Fields = typeof(Order).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+            private readonly InMemoryAdminOrders repo;
+            private readonly SemaphoreSlim gate;
+            private readonly Order snapshot;
+            private readonly List<OrderStatusChange> historyBefore;
+            private bool released, committed;
+
+            public Change(InMemoryAdminOrders repo, Order order, SemaphoreSlim gate)
+            {
+                this.repo = repo; this.gate = gate; Order = order;
+                snapshot = (Order)ShallowCopy.Invoke(order, null)!;
+                historyBefore = order.History.ToList();
+            }
+
+            public Order Order { get; }
+
+            public Task SaveAsync(CancellationToken ct)
+            {
+                repo.Flushes++;
+                if (repo.SaveFails) throw new InvalidOperationException("la base rechazo el cambio (CHECK)");
+                return Task.CompletedTask;
+            }
+
+            public Task CommitAsync(CancellationToken ct) { committed = true; repo.Saves++; return Task.CompletedTask; }
+
             public ValueTask DisposeAsync()
             {
-                if (!released) { released = true; gate.Release(); }
+                if (released) return ValueTask.CompletedTask;
+                released = true;
+                if (!committed)
+                {
+                    foreach (var f in Fields) f.SetValue(Order, f.GetValue(snapshot));   // rollback del estado, la fecha y la nota
+                    Order.History.Clear();
+                    Order.History.AddRange(historyBefore);
+                }
+                gate.Release();
                 return ValueTask.CompletedTask;
             }
         }
@@ -342,6 +381,108 @@ public class AdminOrderServiceTests
         Assert.Equal(OrderStatus.Confirmado, o.Status);
     }
 
+    // ---- el motivo se valida como la tabla: caracteres (no unidades UTF-16), minimo para toda nota y texto que la base guarda ----
+    [Theory]
+    [InlineData("Cancelado", "🙂🙂")]       // 2 caracteres (4 unidades UTF-16): .Length diria 4 y pasaria el minimo de 3, la base ve 2
+    [InlineData("Cancelado", "ok")]
+    [InlineData("Cancelado", "mo\0tivo")]  // NUL: PostgreSQL no lo guarda
+    [InlineData("Entregado", "🙂🙂")]
+    [InlineData("Entregado", "ok")]        // el minimo de 3 tambien vale al marcar como entregado: el CHECK de la tabla vale para cualquier nota
+    [InlineData("Entregado", "mo\0tivo")]
+    public async Task Un_motivo_que_la_base_rechazaria_responde_InvalidNote_sin_tocar_el_cobro_ni_el_stock(string status, string note)
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var stock = new ScriptedStock(); var refunds = new ScriptedRefunds();
+
+        var r = await Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, status, default, note: note);
+
+        Assert.Equal(ChangeStatusOutcome.InvalidNote, r.Outcome);
+        Assert.Equal(0, refunds.Calls);
+        Assert.Equal(0, stock.Releases);
+        Assert.Equal(0, repo.Flushes);   // ni siquiera se abrio la escritura
+        Assert.Equal(0, repo.Saves);
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
+    }
+
+    [Theory]
+    [InlineData("Cancelado", 3)]     // 3 emojis = 3 caracteres (6 unidades): justo el minimo
+    [InlineData("Entregado", 3)]
+    [InlineData("Cancelado", 200)]   // 200 emojis = 200 caracteres (400 unidades): justo el maximo
+    public async Task Un_motivo_con_emojis_se_cuenta_en_caracteres_como_la_base(string status, int emojis)
+    {
+        var note = string.Concat(Enumerable.Repeat("🙂", emojis));
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, status, default, note: note);
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(note, o.History.Last().Note);
+    }
+
+    [Fact]
+    public async Task Un_motivo_de_201_emojis_se_rechaza()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default, note: string.Concat(Enumerable.Repeat("🙂", 201)));
+        Assert.Equal(ChangeStatusOutcome.InvalidNote, r.Outcome);
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
+    }
+
+    private sealed class ProbeRefunds(Func<int> flushes) : IPaymentRefunds
+    {
+        public int FlushesWhenCalled { get; private set; } = -1;
+        public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
+        {
+            FlushesWhenCalled = flushes();
+            return Task.FromResult(RefundOutcome.Refunded);
+        }
+    }
+
+    [Fact]
+    public async Task El_cambio_se_escribe_en_la_transaccion_antes_de_devolver_el_cobro()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var probe = new ProbeRefunds(() => repo.Flushes);
+
+        var r = await new AdminOrderService(repo, new ScriptedStock(), probe, NullLogger<AdminOrderService>.Instance)
+            .ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo valido");
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(1, probe.FlushesWhenCalled);   // cuando se devolvio la plata, la base ya habia aceptado el cambio
+        Assert.Equal(1, repo.Saves);
+    }
+
+    [Fact]
+    public async Task Si_la_base_rechaza_el_cambio_no_se_devuelve_el_cobro_ni_se_libera_el_stock()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o) { SaveFails = true };
+        var stock = new ScriptedStock(); var refunds = new ScriptedRefunds();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo valido"));
+
+        Assert.Equal(0, refunds.Calls);   // el pedido no queda "Confirmado con la plata devuelta"
+        Assert.Equal(0, stock.Releases);
+        Assert.Equal(0, repo.Saves);
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.DoesNotContain(o.History, h => h.ToStatus == OrderStatus.Cancelado);
+    }
+
+    [Fact]
+    public async Task Si_falla_la_devolucion_el_cambio_ya_escrito_se_descarta_y_el_pedido_sigue_Confirmado()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var historyBefore = o.History.Count;
+
+        var r = await Svc(repo, new ScriptedStock(), new ScriptedRefunds(RefundOutcome.Unavailable)).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo valido");
+
+        Assert.Equal(ChangeStatusOutcome.RefundFailed, r.Outcome);
+        Assert.Equal(1, repo.Flushes);   // se habia escrito dentro de la transaccion...
+        Assert.Equal(0, repo.Saves);     // ...pero no se confirmo: la base lo descarta
+        Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.Equal(historyBefore, o.History.Count);
+    }
+
     [Fact]
     public async Task Cancelar_guarda_el_motivo_y_el_id_del_admin_en_el_historial()
     {
@@ -415,7 +556,7 @@ public class AdminOrderServiceTests
         Assert.Equal(1, results.Count(r => r.Outcome == ChangeStatusOutcome.InvalidTransition));
         Assert.Equal(1, refunds.Calls);
         Assert.Equal(1, stock.Releases);
-        Assert.Single((await Svc(repo, stock, refunds).HistoryAsync(o.Id, default))!.Where(h => h.To == "Cancelado"));
+        Assert.Single((await Svc(repo, stock, refunds).HistoryAsync(o.Id, default))!, h => h.To == "Cancelado");
     }
 
     [Fact]

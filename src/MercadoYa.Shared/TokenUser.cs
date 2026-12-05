@@ -22,7 +22,8 @@ public static class TokenUser
             $"{user.FindFirst("given_name")?.Value} {user.FindFirst("family_name")?.Value}",
             user.FindFirst("preferred_username")?.Value,
             user.FindFirst("email")?.Value) ?? fallback;
-        return name.Length > MaxNameLength ? name[..MaxNameLength] : name;
+        var clean = PgText.Truncate(PgText.Sanitize(name).Trim(), MaxNameLength);   // en caracteres y sin partir un emoji: la base rechaza texto invalido
+        return clean.Length == 0 ? fallback : clean;
     }
 
     private static string? FirstNonEmpty(params string?[] values) =>
