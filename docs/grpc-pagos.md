@@ -1,6 +1,6 @@
 # MercadoYa — Cobro y devolución por gRPC (payments)
 
-> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) está implementada en el servicio y en el cliente, y la llama la cancelación del admin desde la `api`; falta que la llame el vencimiento de los pedidos Pendiente.
+> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) la llaman la cancelación del admin desde la `api` y la SAGA del worker cuando compensa: pedido vencido, rechazo por `PagoNoDisponible` y cobro de un pedido que otro ya había rechazado (sección 4).
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) (dónde está el cobro dentro de la SAGA) · [`keycloak.md`](./keycloak.md) (token de servicio) · [`pruebas-de-fallo.md`](./pruebas-de-fallo.md) (Payments caído)
 
 ## 1. Diagrama
@@ -122,6 +122,29 @@ Cómo funciona la idempotencia:
 - **Cobro y devolución a la vez sin registro previo:** los dos intentan insertar y el índice único deja pasar uno. Si gana el cobro, la devolución lo encuentra `Aprobado` y lo devuelve; si gana la anulación, el cobro la encuentra y se rechaza.
 
 **Regla del cobro simulado** (el acta excluye pasarelas reales): se rechaza el importe cuyo resto por 1000 sea 999 centavos, por ejemplo un producto de $ 9,99. El resto se aprueba.
+
+### 5.1 Diccionario de `PaymentRecord` y transiciones
+
+Tabla de la base `payments` ([`infra/postgres/init/04-payments-schema.sql`](../infra/postgres/init/04-payments-schema.sql)). La convención de nombres está en [`base-de-datos.md`](./base-de-datos.md), sección 3.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | `uuid` | No | Clave primaria; la genera Payments al guardar | Identificador del registro |
+| `OrderId` | `uuid` | No | Único: un registro por pedido. Sin clave foránea: el pedido está en otra base | Pedido |
+| `AmountCents` | `bigint` | No | Mayor que 0 | Importe del pedido, en centavos: el del cobro, o el de la devolución si se anuló antes de cobrar |
+| `Status` | `varchar(12)` | No | `Aprobado`, `Rechazado`, `Reembolsado` o `Anulado` | Estado (tabla de arriba) |
+| `Reason` | `varchar(20)` | Sí | Solo `ImporteRechazado`, y si y solo si `Status = 'Rechazado'` | Motivo del rechazo: un código de una lista cerrada, no texto libre |
+| `CreatedAt` | `timestamptz` | No | Por defecto `now()` | Cuándo se registró el cobro o la anulación |
+| `RefundedAt` | `timestamptz` | Sí | Si y solo si `Status = 'Reembolsado'` | Cuándo se devolvió el cobro |
+
+| De | A | Qué lo provoca |
+|---|---|---|
+| — | `Aprobado` | `ChargeOrder` con un importe que no termina en 999 centavos |
+| — | `Rechazado` | `ChargeOrder` con un importe terminado en 999 centavos (motivo `ImporteRechazado`) |
+| — | `Anulado` | `RefundOrder` antes de que exista el cobro |
+| `Aprobado` | `Reembolsado` | `RefundOrder`: cancelación del admin o compensación de la SAGA |
+
+`Rechazado`, `Reembolsado` y `Anulado` son finales. Un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` (`CobroReembolsado` o `PedidoAnulado`) sin cambiar el registro, y repetir una devolución no cambia nada (sección 3.2).
 
 ## 6. Cómo probarlo
 

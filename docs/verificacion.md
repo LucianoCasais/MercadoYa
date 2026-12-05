@@ -9,13 +9,13 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 04/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ y largos de texto), y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
-| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
+| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (04/12) | **95,6 %** de líneas y 91 % de ramas (meta 50 %). Contando el código generado: 76,9 % |
-| 0 errores críticos abiertos | Pruebas de fallo y E2E | Ninguno abierto; el único hallazgo (menor) ya está corregido (sección 4) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E y prueba exploratoria | Ninguno crítico. De los seis hallazgos (ninguno crítico) hay cinco corregidos y uno abierto: la primera llamada a Payments después de arrancar (sección 4) |
 
 ### Cobertura por proyecto (04/12/2026, 683 tests)
 
@@ -31,7 +31,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s); **la cobertura no se volvió a medir con esos 748**, así que la tabla de arriba sigue siendo la de los 683. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s). El 05/12, con el control del carácter NUL y de los largos en el catálogo (sección 4), pasó a **771 tests, todos correctos** (1 m 23 s), y con las correcciones de la prueba exploratoria del mismo día (sección 4.1), a **782 tests, todos correctos** (34 s). **La cobertura no se volvió a medir después de los 683**, así que la tabla de arriba sigue siendo la de ese día. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 04/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 05/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores). La corrida anterior, la primera después de reconstruir, dio 35 de 36: el punto 14 salió `PagoNoDisponible` por el hallazgo abierto de la sección 4.
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -141,11 +141,28 @@ Lo visual que el script no puede mostrar, comprobado a mano en `http://localhost
 
 ## 4. Hallazgos
 
-No quedan hallazgos abiertos.
+Queda un hallazgo abierto, de gravedad menor (el último de la tabla).
 
 | Hallazgo | Gravedad | Estado |
 |---|---|---|
 | La búsqueda no ignoraba las tildes ("cafe" daba 0 resultados) | Menor | Corregido el 26/11: la búsqueda de la tienda y la del panel ignoran mayúsculas y tildes con `translate()` de PostgreSQL, sin cambiar el esquema (`SearchText`, con tests). El punto 13 de la checklist ahora busca "cafe" sin tilde |
+| Un carácter NUL respondía 500 en el catálogo: la búsqueda pública (`GET /api/v1/products?search=%00`, sin sesión), la del panel y el nombre o la descripción al crear o editar un producto. PostgreSQL no guarda el NUL ni lo acepta como parámetro (error 22021). Lo señaló Diego al revisar los largos de texto de Pedidos | Menor | Corregido el 05/12: las dos búsquedas (`SearchText.Problem`) y `ProductRules` rechazan el NUL y los demás caracteres de control con 400 (`PgText.IsSafe`), y los largos se cuentan en caracteres como la base (`PgText.Length`): un nombre de 150 emojis ya no se rechaza. Tests en `CatalogApiTests`, `ProductRulesTests` y `SearchTextTests`; comprobado también contra la API levantada |
+| Dos admins que editaban el mismo producto: el segundo pisaba el cambio del primero sin aviso. La concurrencia optimista con `xmin` solo cubría los milisegundos entre leer y guardar dentro de la misma request, aunque [catalogo-er.md](catalogo-er.md) decía que el segundo recibía 409. Reproducido con la API levantada: se perdió el precio que había guardado el primero | Media | Corregido el 05/12: cada producto del panel trae `version` (huella de los datos editables, sin el stock); la web la devuelve al guardar y la API la compara con la fila bloqueada (`SELECT … FOR UPDATE`). Si otro admin lo cambió, responde 409 y no pisa nada; una venta en el medio no molesta. Tests en `CatalogApiTests` (dos admins, cinco ediciones simultáneas, baja en el medio, venta en el medio) y `ProductRulesTests`; comprobado con la API levantada |
+| Un ajuste de stock con `delta` = -2147483648 respondía 500: `Math.Abs(int.MinValue)` desborda | Menor | Corregido el 05/12: se compara el rango sin `Math.Abs` y responde 400. Test con `int.MinValue` e `int.MaxValue` |
+| Un precio mayor al máximo ($ 100.000.000) se rechazaba con "El precio debe ser mayor a 0." | Menor | Corregido el 05/12: mensaje propio ("El precio admite hasta $ 100.000.000."). Test en `ProductRulesTests` |
+| La primera llamada a Payments después de que arranca tarda de 3,2 a 5,6 s (05/12; las siguientes, milisegundos). Si pasa de 5 s, el timeout por intento la corta, la prueba del circuit breaker falla y el breaker queda abierto 30 s más, así que las compras de ese rato salen `PagoNoDisponible`. Pasó una vez en el punto 14 de la checklist, en la primera corrida después de reconstruir | Menor | **Abierto.** Propuesta: que Payments se prepare al arrancar (modelo de EF, conexión a la base y claves de Keycloak) antes de declararse listo |
+
+### 4.1 Prueba exploratoria (05/12/2026)
+
+Además de los tests, el checklist y el script de permisos, se probaron a mano casos borde contra la API levantada, sobre todo en catálogo, inventario y los endpoints internos de stock:
+
+- **Catálogo público:** página 0, negativa, la máxima de `int` y fuera de rango; `pageSize` excesivo; búsquedas con `%`, `_`, `\`, comillas, espacios, emojis, tildes, NUL, controles, UTF-8 inválido y largos de 100 y 101 caracteres; ids inexistentes o que no son números; método no permitido y `/api/v2`.
+- **Admin de productos:** cuerpo vacío, JSON roto, `null`, arreglo y `text/plain`; números como texto, con decimales o fuera de `long`; precio 0, máximo y máximo + 1; categoría inexistente; nombres con espacios, NBSP, NUL, surrogates sueltos y 150 o 151 emojis; descripción de 2000 emojis; imágenes `javascript:`, `data:`, `ftp:`, rutas con `..`, mayúsculas o espacios raros, y URLs de 500 y 501 caracteres; stock inicial negativo o mayor al máximo; baja repetida y de un inexistente; dos admins sobre el mismo producto.
+- **Ajuste de stock e historial:** `delta` 0, ±100.001, máximo y mínimo de `int`, que deja el stock negativo, como texto o con decimales; historial con páginas fuera de rango y producto inexistente.
+- **Endpoints internos:** reservas vacías, con ítem nulo, cantidad 0 o la máxima de `int`, producto repetido, inexistente o inactivo; confirmar y liberar repetidos, con motivo en minúsculas o vacío, y sobre una reserva ya liberada.
+- **Seguridad:** token con `alg: none`, token del realm `master` y CORS desde un origen ajeno.
+
+Todo respondió lo esperado salvo los tres hallazgos de la tabla corregidos el 05/12. Los números enviados como texto (`"priceCents": "100"`) se aceptan porque ASP.NET Core lee así los números por defecto (`JsonSerializerDefaults.Web`): es el comportamiento estándar del framework, no un error.
 
 ## 5. Nota para demos
 

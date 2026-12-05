@@ -24,6 +24,70 @@
 
 Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `DbContext` (`CatalogoDbContext` e `InventarioDbContext`). Pedidos nunca consulta estas tablas: pide el stock por la API interna (`/internal/v1/stock/**`) y guarda en sus líneas el nombre y el precio congelados.
 
+### 2.1 Diccionario de datos
+
+Columnas y reglas tal como están en el script. La convención de nombres está en [`base-de-datos.md`](./base-de-datos.md), sección 3.
+
+**`Category`**: árbol de categorías.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | `integer`, identidad | No | Clave primaria; la genera la base | Identificador |
+| `Name` | `varchar(80)` | No | Al menos un carácter visible. Único entre hermanas y entre raíces (`ux_category_parent_name`) | Nombre de la categoría |
+| `ParentId` | `integer` | Sí | Junto con `ParentLevel`, clave foránea a `(Id, Level)` (`fk_category_parent`, `MATCH FULL`) | Categoría madre; `NULL` en una raíz |
+| `Level` | `smallint` | No | De 1 a 3, por defecto 1. Raíz: 1; hija: el nivel de la madre + 1 (`ck_category_level`) | 1 raíz, 2 subcategoría, 3 hoja |
+| `ParentLevel` | `smallint` | Sí | Con `ParentId`: los dos o ninguno | Nivel de la madre. Está para que la clave foránea controle el nivel |
+
+**`Product`**: productos a la venta.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | `integer`, identidad | No | Clave primaria; la genera la base | Identificador |
+| `Name` | `varchar(150)` | No | Al menos un carácter visible | Nombre del producto |
+| `Description` | `varchar(2000)` | No | Por defecto `''` | Descripción; admite saltos de línea |
+| `PriceCents` | `bigint` | No | Mayor que 0 | Precio actual, en centavos |
+| `Stock` | `integer` | No | Mayor o igual que 0 | Unidades disponibles, ya descontadas las reservadas |
+| `CategoryId` | `integer` | No | Clave foránea a `Category.Id` | Categoría (de cualquier nivel) |
+| `ImageUrl` | `varchar(500)` | Sí | `http(s)://…` sin espacios, o `/img/productos/<nombre>.<svg\|png\|jpg\|jpeg\|webp>` | Imagen; `NULL` = sin imagen |
+| `Active` | `boolean` | No | Por defecto `true` | `false` = baja lógica |
+
+La versión que usa el panel para que dos admins no se pisen (`version` en la API) no es una columna: se calcula con los datos editables de la fila (sección 3).
+
+**`StockMovement`**: historial de stock.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | `bigint`, identidad | No | Clave primaria; la genera la base | Identificador; también da el orden de escritura |
+| `ProductId` | `integer` | No | Clave foránea a `Product.Id` | Producto |
+| `Delta` | `integer` | No | Distinto de 0 | Cambio de stock: positivo suma, negativo resta |
+| `Reason` | `varchar(20)` | No | `Inicial`, `Ajuste`, `Venta`, `Liberacion` o `Cancelacion`. `Ajuste` solo con `ActorType = 'Admin'` | Motivo (sección 4) |
+| `OrderId` | `uuid` | Sí | Sin clave foránea: el pedido es de otro módulo | Pedido que causó el movimiento (`Venta`, `Liberacion`, `Cancelacion`) |
+| `ActorType` | `varchar(10)` | No | `Admin` o `Sistema` | Quién lo hizo (sección 4.1) |
+| `ActorId` | `varchar(64)` | Sí | Obligatorio si y solo si `ActorType = 'Admin'` | `sub` de Keycloak del admin |
+| `ActorName` | `varchar(150)` | No | — | Nombre del admin o del componente |
+| `CreatedAt` | `timestamptz` | No | Por defecto `now()` | Cuándo ocurrió |
+
+**`StockReservation`**: stock descontado para un pedido.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `OrderId` | `uuid` | No | Clave primaria junto con `ProductId`. Sin clave foránea: el pedido es de otro módulo | Pedido |
+| `ProductId` | `integer` | No | Clave primaria junto con `OrderId`; clave foránea a `Product.Id` | Producto |
+| `Quantity` | `integer` | No | Mayor que 0 | Unidades descontadas |
+| `Status` | `varchar(10)` | No | `Reservada`, `Confirmada` o `Liberada` | Estado de la reserva |
+| `CreatedAt` | `timestamptz` | No | Por defecto `now()` | Cuándo se reservó |
+
+Transiciones de `StockReservation.Status` (las hace Inventario con sentencias condicionales; detalle en la sección 4):
+
+| De | A | Cuándo |
+|---|---|---|
+| — | `Reservada` | La SAGA reserva el stock del pedido (el worker, o la API en modo `Sync`) |
+| `Reservada` | `Confirmada` | Se aprobó el cobro y el pedido quedó Confirmado: el stock está vendido |
+| `Reservada` | `Liberada` | La SAGA compensa: cobro rechazado, Pagos caído o pedido vencido |
+| `Confirmada` | `Liberada` | Solo si el admin cancela el pedido (motivo del movimiento: `Cancelacion`). La cancelación libera también una reserva que haya quedado `Reservada` |
+
+`Liberada` es final. La compensación de la SAGA nunca libera una reserva `Confirmada`.
+
 ## 3. Decisiones de diseño
 
 | Decisión | Por qué |
@@ -35,7 +99,7 @@ Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `
 | Importes en centavos (`bigint`) | Sin errores de redondeo: $ 4.800,00 se guarda como 480000 |
 | `CHECK (Stock >= 0)` | La base nunca acepta stock negativo, aunque falle la lógica de la API. Respalda la reserva atómica |
 | Baja lógica (`Active = false`) | El producto deja de verse en la tienda (el detalle da 404), pero los pedidos que lo incluyen siguen intactos y se puede reactivar |
-| Concurrencia optimista con `xmin` | Si dos admins editan el mismo producto a la vez, el segundo recibe 409 en lugar de pisar el cambio del primero. `xmin` es una columna de sistema de PostgreSQL: no hay que agregarla al esquema |
+| Concurrencia optimista con una versión de los datos editables | Si dos admins editan el mismo producto a la vez, el segundo recibe 409 en lugar de pisar el cambio del primero. El panel recibe cada producto con su `version` (una huella del nombre, la descripción, el precio, la categoría, la imagen y si está activo) y la devuelve al guardar; la API la compara con la fila bloqueada (`SELECT … FOR UPDATE`) y guarda en la misma transacción. No incluye el stock: una venta mientras el admin edita no le da 409. Antes se usaba `xmin` (la versión de la fila de PostgreSQL), pero solo cubría los milisegundos entre leer y guardar dentro de la misma request, y el segundo admin pisaba el cambio sin aviso; además `xmin` cambia con cada venta. Sin `version` (un cliente que no la manda) gana la última edición |
 | Stock solo con delta | El ajuste del admin suma o resta (`delta`), nunca escribe un valor absoluto: así no pisa ventas que ocurran al mismo tiempo |
 
 ## 4. Cómo cambia el stock
