@@ -7,21 +7,6 @@ public sealed class Category
     public int? ParentId { get; set; }   // null = categoria raiz (arbol Categoria > Subcategoria > Hoja)
 }
 
-public static class CategoryTree
-{
-    /// Id de la categoria y de todos sus descendientes (para filtrar por una categoria raiz o subcategoria).
-    public static HashSet<int> DescendantIds(IEnumerable<(int Id, int? ParentId)> all, int rootId)
-    {
-        var children = all.Where(c => c.ParentId.HasValue).ToLookup(c => c.ParentId!.Value, c => c.Id);
-        var result = new HashSet<int> { rootId };
-        var queue = new Queue<int>([rootId]);
-        while (queue.Count > 0)
-            foreach (var child in children[queue.Dequeue()])
-                if (result.Add(child)) queue.Enqueue(child);
-        return result;
-    }
-}
-
 public sealed class Product
 {
     public int Id { get; set; }

@@ -1,5 +1,6 @@
 using MercadoYa.Modules.Inventario;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -26,8 +27,11 @@ public sealed class PostgresFixture : IAsyncLifetime
     public Task DisposeAsync() => _pg.DisposeAsync().AsTask();
 
     /// Contexto nuevo por operacion: asi cada llamada lee la base y no el cache del change tracker.
+    /// Un First/FirstOrDefault sin OrderBy ni filtro que EF vea (por ejemplo, sobre SQL propio) falla el test en vez de dejar
+    /// solo una advertencia en el log, que es lo que hace en produccion.
     public InventarioDbContext NewContext() =>
-        new(new DbContextOptionsBuilder<InventarioDbContext>().UseNpgsql(ConnectionString).Options);
+        new(new DbContextOptionsBuilder<InventarioDbContext>().UseNpgsql(ConnectionString)
+            .ConfigureWarnings(w => w.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning)).Options);
 
     /// Crea un producto propio del test (los tests no comparten productos, por eso pueden correr en cualquier orden).
     public Task<int> NewProductAsync(int stock, bool active = true) =>
@@ -44,6 +48,14 @@ public sealed class PostgresFixture : IAsyncLifetime
         await using var db = NewContext();
         return (await db.Movements.AsNoTracking().Where(m => m.ProductId == productId).OrderBy(m => m.Id).ToListAsync())
             .Select(m => (m.Delta, m.Reason, m.OrderId)).ToList();
+    }
+
+    /// Quien hizo cada movimiento del producto, en orden: (motivo, tipo de actor, id, nombre).
+    public async Task<List<(string Reason, string ActorType, string? ActorId, string ActorName)>> ActorsOfAsync(int productId)
+    {
+        await using var db = NewContext();
+        return (await db.Movements.AsNoTracking().Where(m => m.ProductId == productId).OrderBy(m => m.Id).ToListAsync())
+            .Select(m => (m.Reason, m.ActorType, m.ActorId, m.ActorName)).ToList();
     }
 
     public async Task<List<StockReservation>> ReservationsOfAsync(Guid orderId)
@@ -69,7 +81,7 @@ public sealed class PostgresFixture : IAsyncLifetime
     }
 
     /// Busca un archivo del repositorio subiendo desde la carpeta bin del test.
-    private static string RepoFile(params string[] parts)
+    public static string RepoFile(params string[] parts)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {

@@ -43,11 +43,13 @@ public static class CatalogoModule
          .AddSingleton<CatalogCache>()
          .AddSingleton<ICatalogChangeNotifier>(sp => sp.GetRequiredService<CatalogCache>());
 
-    /// Rutas publicas del catalogo (GET /products acepta search, categoryId, page y pageSize). El ABM esta en CatalogoAdminEndpoints.
+    /// Rutas publicas del catalogo (GET /products acepta search, page y pageSize). El ABM esta en CatalogoAdminEndpoints.
+    /// No hay filtro por categoria: el acta lo deja fuera del alcance ("filtros por categoria en el catalogo"). Un ?categoryId=
+    /// que mande un cliente viejo se ignora, como cualquier parametro desconocido.
     /// Las tres lecturas pasan por CatalogCache y responden el header X-Cache: HIT (desde memoria) o MISS (desde la base).
     public static IEndpointRouteBuilder MapCatalogoEndpoints(this IEndpointRouteBuilder v1)
     {
-        v1.MapGet("/products", async (CatalogoDbContext db, CatalogCache cache, HttpContext http, string? search, int? categoryId,
+        v1.MapGet("/products", async (CatalogoDbContext db, CatalogCache cache, HttpContext http, string? search,
             CancellationToken ct, int page = 1, int pageSize = 12) =>
         {
             (page, pageSize) = Paging.Normalize(page, pageSize, defaultSize: 12, maxSize: 50);
@@ -56,15 +58,9 @@ public static class CatalogoModule
             if (term.Length > MaxSearchLength)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["search"] = [$"La busqueda admite hasta {MaxSearchLength} caracteres."] });
 
-            var (result, hit) = await cache.GetOrCreateAsync($"products|{term}|{categoryId}|{page}|{pageSize}", async token =>
+            var (result, hit) = await cache.GetOrCreateAsync($"products|{term}|{page}|{pageSize}", async token =>
             {
                 var q = db.Products.AsNoTracking().Where(p => p.Active).NameContains(term);
-                if (categoryId is int cid)   // incluye todas las subcategorias y hojas descendientes
-                {
-                    var all = await db.Categories.AsNoTracking().Select(c => new { c.Id, c.ParentId }).ToListAsync(token);
-                    var ids = CategoryTree.DescendantIds(all.Select(c => (c.Id, c.ParentId)), cid);
-                    q = q.Where(p => ids.Contains(p.CategoryId));
-                }
                 var total = await q.CountAsync(token);
                 var items = await q.OrderBy(p => p.Name).ThenBy(p => p.Id).Skip((page - 1) * pageSize).Take(pageSize)
                     .Select(p => new ProductDto(p.Id, p.Name, p.Description, p.PriceCents, p.Stock, p.CategoryId, p.ImageUrl)).ToListAsync(token);
@@ -75,7 +71,7 @@ public static class CatalogoModule
         }).AllowAnonymous().WithTags("Catálogo")
           .WithSummary("Listar productos")
           .WithDescription("Productos activos, ordenados por nombre. `search` busca en el nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); " +
-                          "`categoryId` incluye las subcategorías; `pageSize` admite hasta 50. La respuesta lleva el header `X-Cache` (HIT o MISS).")
+                          "`pageSize` admite hasta 50. No se filtra por categoría (fuera del alcance del acta). La respuesta lleva el header `X-Cache` (HIT o MISS).")
           .Produces<PagedResult<ProductDto>>(StatusCodes.Status200OK)
           .ProducesValidationProblem();
 

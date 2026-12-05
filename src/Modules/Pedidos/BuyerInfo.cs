@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using MercadoYa.Shared;
 
 namespace MercadoYa.Modules.Pedidos;
 
@@ -19,10 +20,6 @@ public static class BuyerInfo
         return Clean(name);
     }
 
-    /// Recorta espacios y limita al maximo de la columna (150).
-    public static string Clean(string? name)
-    {
-        var t = name?.Trim() ?? "";
-        return t.Length > MaxLength ? t[..MaxLength] : t;
-    }
+    /// Recorta espacios, quita lo que la base no guarda y limita al maximo de la columna (150 caracteres, como la base: un emoji cuenta uno).
+    public static string Clean(string? name) => PgText.Truncate(PgText.Sanitize(name).Trim(), MaxLength);
 }

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using MercadoYa.Api;
 using MercadoYa.Modules.Catalogo;
+using MercadoYa.Modules.Inventario;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -31,6 +32,7 @@ public sealed class ApiHost(string connectionString) : WebApplicationFactory<Cat
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Mercadoya", connectionString);
+        builder.UseSetting("Keycloak:ClientSecret", "secreto-de-los-tests");   // obligatorio: sin el, la API no arranca
         builder.ConfigureTestServices(s =>
         {
             s.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
@@ -214,6 +216,52 @@ public sealed class ApiTests(PostgresFixture pg) : IDisposable
         Assert.Equal(6, stockTrasLiberacion);   // la compensacion no deshace una venta confirmada
         Assert.Equal(10, await pg.StockOfAsync(p));
         Assert.Contains((4, "Cancelacion", (Guid?)order), await pg.MovementsOfAsync(p));
+    }
+
+    // ---- Historial de stock ----
+
+    [Fact]
+    public async Task El_ajuste_por_la_API_queda_firmado_por_el_admin_del_token()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var admin = _api.Client(_api.RawToken("web", ["admin"], sub: "sub-ajuste"));
+
+        (await admin.PatchAsJsonAsync($"/api/v1/admin/products/{p}/stock", new { delta = 5 })).EnsureSuccessStatusCode();
+
+        Assert.Equal(("Ajuste", "Admin", (string?)"sub-ajuste", "Admin"), Assert.Single(await pg.ActorsOfAsync(p)));
+    }
+
+    [Fact]
+    public async Task El_historial_de_stock_muestra_cada_movimiento_con_quien_lo_hizo_y_el_stock_que_quedo()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var admin = _api.Client(_api.RawToken("web", ["admin"], sub: "sub-historial"));
+        var worker = _api.Client(_api.Token(azp: "orders-worker"));
+        var order = Guid.NewGuid();
+        (await admin.PatchAsJsonAsync($"/api/v1/admin/products/{p}/stock", new { delta = 5 })).EnsureSuccessStatusCode();
+        (await worker.PostAsJsonAsync("/internal/v1/stock/reservations", new { orderId = order, items = new[] { new { productId = p, quantity = 3 } } })).EnsureSuccessStatusCode();
+
+        var h = await admin.GetFromJsonAsync<StockHistoryDto>($"/api/v1/admin/products/{p}/stock/history");
+
+        Assert.Equal((p, 12, 2, 1, 20), (h!.ProductId, h.Stock, h.Total, h.Page, h.PageSize));
+        Assert.Equal(("Venta", -3, 12, "Sistema", (string?)null, (Guid?)order),
+            (h.Items[0].Reason, h.Items[0].Delta, h.Items[0].StockAfter, h.Items[0].ActorType, h.Items[0].ActorId, h.Items[0].OrderId));
+        Assert.Equal(("Ajuste", 5, 15, "Admin", (string?)"sub-historial"),
+            (h.Items[1].Reason, h.Items[1].Delta, h.Items[1].StockAfter, h.Items[1].ActorType, h.Items[1].ActorId));
+    }
+
+    [Fact]
+    public async Task El_historial_de_un_producto_inexistente_responde_404_y_un_pageSize_excesivo_usa_el_de_por_defecto()
+    {
+        var admin = _api.Client(_api.Token("web", "admin"));
+        var p = await pg.NewProductAsync(stock: 1);
+
+        var missing = await admin.GetAsync($"/api/v1/admin/products/{int.MaxValue}/stock/history");
+        var big = await admin.GetFromJsonAsync<StockHistoryDto>($"/api/v1/admin/products/{p}/stock/history?pageSize=5000");
+
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(20, big!.PageSize);
     }
 
     [Fact]

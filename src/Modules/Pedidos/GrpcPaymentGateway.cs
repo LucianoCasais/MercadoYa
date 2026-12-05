@@ -97,6 +97,12 @@ public sealed class GrpcPaymentGateway(PaymentsGrpc.PaymentsClient client, Servi
 
 public static class GrpcPaymentGatewayExtensions
 {
+    /// Espera maxima del canal gRPC entre dos intentos de reconectarse a Payments. Por defecto la libreria la hace crecer hasta
+    /// 120 s: tras una caida larga, el canal seguia fallando ("Error connecting to subchannel") hasta 2 minutos despues de que
+    /// Payments volviera, y los pedidos de ese rato quedaban Rechazados por PagoNoDisponible. Con 5 s, el canal vuelve a
+    /// conectarse a los pocos segundos de que Payments arranca, antes de que el circuit breaker (30 s) pruebe una llamada.
+    public static readonly TimeSpan MaxReconnectBackoff = TimeSpan.FromSeconds(5);
+
     /// Registra el cliente gRPC real de pagos protegido con Polly (reemplaza al FakePaymentGateway): IPaymentGateway (cobro) e
     /// IPaymentRefunds (devolucion), con el mismo pipeline y el mismo circuit breaker. Se llama DESPUES de AddPedidosModule.
     /// Config: Payments:GrpcUrl (local http://localhost:5003; en Docker http://payments:8081) y Keycloak:* para el token de
@@ -108,9 +114,13 @@ public static class GrpcPaymentGatewayExtensions
         services.AddTransient<CorrelationIdHandler>();
         services.AddGrpcClient<PaymentsGrpc.PaymentsClient>(o => o.Address = new Uri(url))
             .AddHttpMessageHandler<CorrelationIdHandler>()   // X-Correlation-Id como metadata gRPC (header HTTP/2)
-            // Al cancelarse el token (timeout de Polly o apagado) el cliente lanza OperationCanceledException y no
-            // RpcException(Cancelled): asi Polly lo reconoce como SU timeout, lo reintenta y lo cuenta para el breaker.
-            .ConfigureChannel(c => c.ThrowOperationCanceledOnCancellation = true);
+            .ConfigureChannel(c =>
+            {
+                // Al cancelarse el token (timeout de Polly o apagado) el cliente lanza OperationCanceledException y no
+                // RpcException(Cancelled): asi Polly lo reconoce como SU timeout, lo reintenta y lo cuenta para el breaker.
+                c.ThrowOperationCanceledOnCancellation = true;
+                c.MaxReconnectBackoff = MaxReconnectBackoff;
+            });
         services.AddResilientPaymentGateway<GrpcPaymentGateway>();
         services.AddScoped<IPaymentRefunds>(sp => new ResilientPaymentRefunds(sp.GetRequiredService<GrpcPaymentGateway>(),
             sp.GetRequiredService<PaymentResilience>().Pipeline, sp.GetRequiredService<ILoggerFactory>().CreateLogger("MercadoYa.Resilience.Payments")));

@@ -1,7 +1,7 @@
 # MercadoYa — Diagrama general de arquitectura
 
 > **Estado:** implementado (revisado el 29/11/2026). Nació como propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega 14/12/2026, 120 h); el 29/11 se corrigió lo que cambió en la implementación (migraciones, mega menú y healthchecks).
-> **Cambios v2:** categorías jerárquicas y filtro por `categoryId`; `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
+> **Cambios v2:** categorías jerárquicas y filtro por `categoryId` (el filtro se quitó el 04/12: el acta deja fuera los filtros por categoría); `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) · [`catalogo-er.md`](./catalogo-er.md) · [`grpc-pagos.md`](./grpc-pagos.md) · [`keycloak.md`](./keycloak.md) · carpeta `contracts/` (contratos congelados el día 1).
 
 ## 1. Diagrama
@@ -40,7 +40,7 @@
 
 | Módulo | Esquema | Responsabilidad principal | Dueño |
 |---|---|---|---|
-| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, filtro por categoría (con descendientes), paginación, detalle y ABM (baja lógica). La web no usa el filtro por categoría: el acta deja fuera los filtros por categoría en el catálogo | A |
+| **Catálogo** | `catalogo` | Productos y árbol de categorías (`ParentId`): listado, búsqueda, paginación, detalle y ABM (baja lógica). Sin filtro por categoría: el acta lo deja fuera del catálogo | A |
 | **Inventario** | `catalogo` | Stock, movimientos (`StockMovement`) y reservas (`StockReservation`) con operaciones atómicas e idempotentes | A |
 | **Pedidos** | `pedidos` | Creación del pedido, máquina de estados, consulta por cliente y administración | B |
 
@@ -55,7 +55,7 @@ Los módulos se comunican por interfaces y por identificadores, nunca consultand
 | 3 | api → Keycloak | HTTP (JWKS / discovery) | — | Obtener claves para validar firma, issuer y audience |
 | 4 | api → PostgreSQL | TCP (EF Core) | Usuario de BD | Persistencia de catálogo, inventario y pedidos |
 | 5 | api → RabbitMQ | AMQP (publisher confirms) | Usuario del broker | Publicar `OrderRequested` |
-| 6 | RabbitMQ → worker | AMQP (consumo con ack manual, prefetch 1) | Usuario del broker | Entregar pedidos a procesar |
+| 6 | RabbitMQ → worker | AMQP (consumo con ack manual, prefetch 10) | Usuario del broker | Entregar pedidos a procesar |
 | 7 | worker → Keycloak | HTTP (client credentials) | Client `orders-worker` | Obtener token de servicio |
 | 8 | worker → api | HTTP (`/internal/v1/stock/**`) | Bearer del client `orders-worker` (claim `azp`) | Reservar, confirmar y liberar stock |
 | 9 | worker → payments | gRPC (`ChargeOrder`) | Bearer del client `orders-worker` | Cobrar el pedido |
@@ -84,7 +84,7 @@ Las llamadas 8 y 9 van protegidas con Polly (timeout, reintentos con backoff y c
 
 ## 7. Datos
 
-- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem). Cada módulo tiene su propio `DbContext`. No hay migraciones: los scripts de `infra/postgres/init/` son la fuente de verdad del esquema (detalle en [`catalogo-er.md`](./catalogo-er.md)).
+- **BD `mercadoya`:** esquema `catalogo` (Category, Product, StockMovement, StockReservation) y esquema `pedidos` (Order, OrderItem y OrderStatusHistory, el historial de estados de cada pedido). Cada módulo tiene su propio `DbContext`. No hay migraciones: los scripts de `infra/postgres/init/` son la fuente de verdad del esquema (detalle en [`catalogo-er.md`](./catalogo-er.md)).
 - **BD `payments`:** `PaymentRecord` con `OrderId` único. Es propiedad exclusiva del servicio de pagos (*base de datos por servicio*).
 - Importes en centavos (`long`).
 - **Consistencia:** el stock es consistente (se resuelve con una transacción en la base de datos). El resultado final del pedido es **eventualmente consistente**: entre el `202 Accepted` y el estado final hay una ventana asíncrona. Detalle en [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md).

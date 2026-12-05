@@ -5,3 +5,12 @@ dl { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; margin: 0; 
 dt { color: var(--muted); }
 dd { margin: 0; }
 .nav { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
+dl.sum { margin: 0 0 12px; }
+.f { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+label, legend { font-weight: 600; font-size: .9rem; }
+input:not([type='radio']) { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--card); }
+[aria-invalid='true'] { border-color: var(--no); outline: 1px solid var(--no); }
+.err { margin: 0; min-height: 1em; font-size: .85rem; }
+.opts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.opt { display: flex; align-items: center; gap: 8px; font-weight: 400; cursor: pointer; }

@@ -17,7 +17,7 @@ public sealed class OrderSagaStoreTests(PostgresFixture pg)
 
     private async Task<Guid> NewPendingOrderAsync(int? productId = null, int quantity = 2)
     {
-        var order = new Order { UserId = "u-saga", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000 };
+        var order = new Order { UserId = "u-saga", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000 }.WithContact();
         if (productId is { } p)
             order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = p, ProductName = "Producto de prueba", UnitPriceCents = 100000, Quantity = quantity });
         await using var db = NewDb();
@@ -107,7 +107,7 @@ public sealed class OrderSagaStoreTests(PostgresFixture pg)
 
     private async Task<Guid> NewPendingOrderPublishedAsync(TimeSpan ago)
     {
-        var order = new Order { UserId = "u-barredor", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000, PublishedAt = DateTimeOffset.UtcNow - ago };
+        var order = new Order { UserId = "u-barredor", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 200000, PublishedAt = DateTimeOffset.UtcNow - ago }.WithContact();
         await using var db = NewDb();
         Assert.True(await new EfOrderRepository(db).TryAddAsync(order, Ct));
         return order.Id;

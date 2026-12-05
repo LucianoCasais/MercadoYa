@@ -19,5 +19,13 @@ code { font-size: .85rem; }
   th, td { padding: 6px 10px; }
   tfoot td { font-weight: 600; border-bottom: 0; }
 }
+.cancel-row td { background: var(--bg); }
+.cancel-box { display: grid; gap: 6px; max-width: 640px;
+  label { font-weight: 600; font-size: .9rem; }
+  textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical; }
+  .hint { margin: 0; font-size: .85rem; }
+}
+.hist-title { margin: 16px 0 6px; font-size: .95rem; }
+.hist { max-width: 760px; }
 .skel { height: 320px; background: linear-gradient(90deg, var(--ph), var(--card), var(--ph)); }
 .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }

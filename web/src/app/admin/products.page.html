@@ -39,6 +39,7 @@
               <button class="btn o sm" type="button" [disabled]="busyId() === p.id" (click)="openAdjust(p)" [attr.aria-expanded]="adjustingId() === p.id">
                 Ajustar stock
               </button>
+              <a class="btn o sm" [routerLink]="[p.id, 'historial']">Historial</a>
               @if (p.active) {
                 <button class="btn o sm" type="button" [disabled]="busyId() === p.id" (click)="deactivate(p)">Dar de baja</button>
               } @else {

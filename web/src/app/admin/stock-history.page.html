@@ -1,0 +1,57 @@
+<nav class="crumb"><a routerLink="/admin/productos">← Productos</a></nav>
+
+@if (notFound()) {
+  <div class="empty">
+    <h1>Producto no encontrado</h1>
+    <a class="btn" routerLink="/admin/productos">Volver al listado</a>
+  </div>
+} @else {
+  <div class="bar">
+    <h1>Historial de stock</h1>
+    @if (history(); as h) {
+      <a class="btn o sm" [routerLink]="['/admin/productos', h.productId]">Editar producto</a>
+    }
+  </div>
+  @if (history(); as h) {
+    <p class="sub"><b>{{ h.productName }}</b> · stock actual: <b>{{ h.stock }}</b> {{ h.stock === 1 ? 'unidad' : 'unidades' }}</p>
+  }
+
+  @if (error()) {
+    <div class="empty">
+      <p class="err" role="alert">{{ error() }}</p>
+      <button class="btn" type="button" (click)="load()">Reintentar</button>
+    </div>
+  } @else if (!history()) {
+    <div class="card skel" aria-busy="true"></div>
+  } @else if (!history()!.items.length) {
+    <div class="empty">
+      <h2>Sin movimientos</h2>
+      <p class="muted">Este producto todavía no tiene movimientos de stock registrados.</p>
+    </div>
+  } @else {
+    <div class="card tw" [attr.aria-busy]="loading()">
+      <table>
+        <thead>
+          <tr><th>Fecha</th><th>Motivo</th><th class="num">Cantidad</th><th class="num">Stock después</th><th>Quién</th><th>Pedido</th></tr>
+        </thead>
+        <tbody>
+          @for (m of history()!.items; track m.id) {
+            <tr>
+              <td class="muted nowrap">{{ m.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+              <td>{{ reason(m) }}</td>
+              <td class="num" [class.in]="m.delta > 0" [class.out]="m.delta < 0">{{ signed(m.delta) }}</td>
+              <td class="num">{{ m.stockAfter }}</td>
+              <td>{{ m.actorName }} <span class="muted who">{{ m.actorType === 'Admin' ? '· admin' : '· sistema' }}</span></td>
+              <td class="muted nowrap">{{ m.orderId ? '#' + m.orderId.slice(0, 8) : '—' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button class="btn o sm" type="button" [disabled]="page() <= 1 || loading()" (click)="go(-1)">Anterior</button>
+      Página {{ page() }} de {{ pages }} · {{ history()!.total }} {{ history()!.total === 1 ? 'movimiento' : 'movimientos' }}
+      <button class="btn o sm" type="button" [disabled]="page() >= pages || loading()" (click)="go(1)">Siguiente</button>
+    </div>
+  }
+}

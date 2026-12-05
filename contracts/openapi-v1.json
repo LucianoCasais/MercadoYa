@@ -37,6 +37,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "deliveryMethod": {
+            "nullable": true,
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -148,6 +152,10 @@
       "ChangeOrderStatusRequest": {
         "additionalProperties": false,
         "properties": {
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
           "status": {
             "nullable": true,
             "type": "string"
@@ -158,6 +166,22 @@
       "CreateOrderRequest": {
         "additionalProperties": false,
         "properties": {
+          "contactEmail": {
+            "nullable": true,
+            "type": "string"
+          },
+          "contactPhone": {
+            "nullable": true,
+            "type": "string"
+          },
+          "deliveryAddress": {
+            "nullable": true,
+            "type": "string"
+          },
+          "deliveryMethod": {
+            "nullable": true,
+            "type": "string"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OrderLineRequest"
@@ -278,8 +302,24 @@
             "nullable": true,
             "type": "string"
           },
+          "contactEmail": {
+            "nullable": true,
+            "type": "string"
+          },
+          "contactPhone": {
+            "nullable": true,
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
+            "type": "string"
+          },
+          "deliveryAddress": {
+            "nullable": true,
+            "type": "string"
+          },
+          "deliveryMethod": {
+            "nullable": true,
             "type": "string"
           },
           "id": {
@@ -304,6 +344,44 @@
           "totalCents": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "OrderStatusChangeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "actorId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from": {
+            "nullable": true,
+            "type": "string"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "to": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -435,6 +513,43 @@
         },
         "type": "object"
       },
+      "StockHistoryDto": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StockMovementDto"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "productId": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "productName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "stock": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "StockItem": {
         "additionalProperties": false,
         "properties": {
@@ -443,6 +558,49 @@
             "type": "integer"
           },
           "quantity": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "StockMovementDto": {
+        "additionalProperties": false,
+        "properties": {
+          "actorId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "actorType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "delta": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "orderId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "stockAfter": {
             "format": "int32",
             "type": "integer"
           }
@@ -617,9 +775,65 @@
         ]
       }
     },
+    "/api/v1/admin/orders/{id}/history": {
+      "get": {
+        "description": "Una entrada por cada cambio de estado, de la más vieja a la más nueva: el alta del pedido (sin estado anterior), su confirmación o rechazo (con el motivo) y los cambios del admin. Cada entrada indica quién lo hizo: el cliente o un admin (con su nombre y su id de Keycloak) o el sistema (la SAGA del worker o el checkout de la API, sin id). Si el admin cancela, `note` trae el motivo que escribió.\n\n**Acceso:** solo el rol `admin`.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrderStatusChangeResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."
+          },
+          "403": {
+            "description": "El token es válido pero su rol no tiene permiso para esta operación."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Historial de estados de un pedido",
+        "tags": [
+          "Admin - Pedidos"
+        ]
+      }
+    },
     "/api/v1/admin/orders/{id}/status": {
       "patch": {
-        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado` (cancelar devuelve el cobro y libera el stock reservado; si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar). Cualquier otro cambio responde 409.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado`. Cancelar exige `note` (el motivo), devuelve el cobro y libera el stock reservado; toda `note` que se mande, al cancelar o al entregar, debe tener de 3 a 200 caracteres (si no, responde 400 y no se toca nada); si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar. El cambio se hace con el pedido bloqueado: si dos personas lo cambian a la vez, la segunda recibe 409 (el pedido ya cambió de estado, o sigue en uso por otro cambio). Cualquier otro cambio también responde 409. El historial guarda quién lo hizo (nombre e id de su token) y el motivo.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",
@@ -769,7 +983,7 @@
         ]
       },
       "post": {
-        "description": "Crea el producto activo y registra su stock inicial como movimiento 'Inicial', en una sola transacción. Responde 201 con el header `Location`.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Crea el producto activo y registra su stock inicial como movimiento 'Inicial' a nombre del admin, en una sola transacción. Responde 201 con el header `Location`.\n\n**Acceso:** solo el rol `admin`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -999,7 +1213,7 @@
     },
     "/api/v1/admin/products/{id}/stock": {
       "patch": {
-        "description": "Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste'. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Suma (`delta` positivo) o resta (negativo) unidades y registra un movimiento de stock 'Ajuste' con el admin que lo hizo. `delta` no puede ser 0 ni pasar el máximo permitido, y el stock no puede quedar en negativo (409).\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",
@@ -1080,6 +1294,77 @@
         ]
       }
     },
+    "/api/v1/admin/products/{id}/stock/history": {
+      "get": {
+        "description": "Movimientos de stock del producto, del más nuevo al más viejo: cantidad (+ entra, − sale), motivo (`Inicial`, `Ajuste`, `Venta`, `Liberacion` o `Cancelacion`), pedido, quién lo hizo (`Admin` con su usuario o `Sistema`) y el stock que quedó después. Incluye el stock actual. `pageSize` admite hasta 100.\n\n**Acceso:** solo el rol `admin`.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockHistoryDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."
+          },
+          "403": {
+            "description": "El token es válido pero su rol no tiene permiso para esta operación."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Historial de stock de un producto",
+        "tags": [
+          "Admin - Productos"
+        ]
+      }
+    },
     "/api/v1/categories": {
       "get": {
         "description": "Árbol de categorías como lista plana: cada una indica su `parentId` (nulo en las de primer nivel).",
@@ -1106,7 +1391,7 @@
     },
     "/api/v1/orders": {
       "post": {
-        "description": "Crea el pedido con los precios actuales y lo deja Pendiente. El cuerpo lleva hasta 50 líneas de producto y cantidad (hasta 99 por producto). 202: el pedido se aceptó y lo resuelve el worker; el resultado se consulta con `GET /orders/{id}`. 200: el pedido ya existía (reintento con el mismo `Idempotency-Key`: no se duplica). 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).\n\n**Acceso:** solo el rol `cliente`.",
+        "description": "Crea el pedido con los precios actuales y lo deja Pendiente. El cuerpo lleva hasta 50 líneas de producto y cantidad (hasta 99 por producto) y los datos de entrega: `deliveryMethod` (`Retiro` en el local o `Envio` a domicilio), `deliveryAddress` (obligatoria solo con `Envio`: 5 a 200 caracteres; con `Retiro` se ignora), `contactPhone` (8 a 15 dígitos) y `contactEmail`, siempre obligatorios; si falta alguno o es inválido responde 400. 202: el pedido se aceptó y lo resuelve el worker; el resultado se consulta con `GET /orders/{id}`. 200: el pedido ya existía (reintento con el mismo `Idempotency-Key` y el mismo contenido: no se duplica). 409: ese `Idempotency-Key` ya se usó para un pedido con otro contenido (hay que usar una clave nueva). 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).\n\n**Acceso:** solo el rol `cliente`.",
         "parameters": [
           {
             "description": "Clave que identifica esta compra (hasta 100 caracteres, por ejemplo un GUID). Repetir la request con la misma clave devuelve el mismo pedido y no lo duplica.",
@@ -1165,6 +1450,16 @@
           },
           "403": {
             "description": "El token es válido pero su rol no tiene permiso para esta operación."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "503": {
             "content": {
@@ -1243,21 +1538,13 @@
     },
     "/api/v1/products": {
       "get": {
-        "description": "Productos activos, ordenados por nombre. `search` busca en el nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); `categoryId` incluye las subcategorías; `pageSize` admite hasta 50. La respuesta lleva el header `X-Cache` (HIT o MISS).",
+        "description": "Productos activos, ordenados por nombre. `search` busca en el nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); `pageSize` admite hasta 50. No se filtra por categoría (fuera del alcance del acta). La respuesta lleva el header `X-Cache` (HIT o MISS).",
         "parameters": [
           {
             "in": "query",
             "name": "search",
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "categoryId",
-            "schema": {
-              "format": "int32",
-              "type": "integer"
             }
           },
           {

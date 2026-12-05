@@ -1,7 +1,7 @@
 # MercadoYa — Secuencia del checkout con SAGA y compensaciones
 
 > **Estado:** implementado y verificado (SAGA orquestada por el `worker`, ver `OrderSagaProcessor` en `src/Modules/Pedidos/OrderSaga.cs`). Este documento describe el diseño y lo que hace el código.
-> **Historial:** la v2 agregó el escenario de falla de la reserva de stock (`StockNoDisponible`), el de falla al confirmar tras cobrar y las pruebas 9 y 10.
+> **Historial del documento:** la v3 agrega la confirmación de la reserva de stock tras el cobro (paso 5) y el historial de estados del pedido (5.2). La v2 agregó el escenario de falla de la reserva de stock (`StockNoDisponible`), el de falla al confirmar tras cobrar y las pruebas 9 y 10.
 > **Documentos relacionados:** [`arquitectura-general.md`](./arquitectura-general.md) · [`consistencia-eventual.md`](./consistencia-eventual.md) · [`mensajeria.md`](./mensajeria.md) · [`pruebas-de-fallo.md`](./pruebas-de-fallo.md) · carpeta `contracts/`.
 
 ## 1. Qué resuelve este flujo
@@ -25,12 +25,15 @@ Comprar en MercadoYa involucra tres recursos que viven en lugares distintos: el 
 
 | Paso | Acción | Compensación | Idempotencia |
 |---|---|---|---|
-| 1 | Crear el pedido en estado Pendiente y publicar `OrderRequested` | Marcar el pedido Rechazado | Header `Idempotency-Key` (índice único por usuario y clave) |
+| 1 | Validar los datos de entrega y contacto (400 si faltan o son inválidos), crear el pedido en estado Pendiente y publicar `OrderRequested` | Marcar el pedido Rechazado | Header `Idempotency-Key` (índice único por usuario y clave) |
 | 2 | Reservar stock (todos los ítems en una sola transacción) | Liberar la reserva | `StockReservation` única por `orderId` y producto: repetir devuelve 200 sin descontar de nuevo |
-| 3 | Cobrar por gRPC (**punto de no retorno**) | Ninguna dentro de la compra. La devolución (`RefundOrder`) existe para cancelar después un pedido ya confirmado | `PaymentRecord` único por `orderId`: repetir devuelve el mismo resultado |
+| 3 | Cobrar por gRPC (**punto de no retorno**) | Ninguna si el cobro se rechazó. Si el resultado del cobro se perdió (`PagoNoDisponible`) o el pedido se rechazó mientras otro worker cobraba, se pide la devolución (`RefundOrder`): ver 5.3 | `PaymentRecord` único por `orderId`: repetir devuelve el mismo resultado |
 | 4 | Confirmar el pedido | — | La actualización de estado solo aplica si el pedido sigue Pendiente |
+| 5 | Confirmar la reserva de stock (`Reservada` → `Confirmada`: la venta se concretó) | — | Repetirla responde 200 sin cambiar nada |
 
 Una vez que el pago está aprobado se pasa el *pivote* de la SAGA: a partir de ahí ya no se compensa hacia atrás, solo se reintenta hacia adelante hasta confirmar. Como el cobro es idempotente, reintentar es seguro.
+
+**Por qué la reserva se confirma después del pedido y no antes.** Una reserva `Confirmada` ya no la devuelve la compensación de la SAGA (`Liberacion`): solo la cancelación del admin (`Cancelacion`). Si se confirmara antes de cerrar el pedido y otro worker lo venciera justo en ese momento, el pedido quedaría Rechazado con el stock vendido y sin nadie que lo devuelva. Confirmando después, solo el ganador de la carrera (el que dejó el pedido Confirmado) toca la reserva. Si la confirmación de la reserva falla (Inventario no responde), el mensaje vuelve a la cola: en la reentrega el worker ve el pedido ya Confirmado y repite únicamente ese paso. El pedido no se rechaza ni se compensa, porque el stock ya está descontado; lo único que falta es la marca.
 
 ### Vista general
 
@@ -63,7 +66,7 @@ sequenceDiagram
         API-->>C: estado actual
     end
 
-    MQ->>W: entregar OrderRequested (prefetch 1)
+    MQ->>W: entregar OrderRequested (prefetch 10)
     W->>DB: leer pedido
     Note over W,DB: Si el pedido ya no esta Pendiente - ack y fin (mensaje duplicado)
 
@@ -84,7 +87,9 @@ sequenceDiagram
         W->>PAY: ChargeOrder (orderId, amountCents) con deadline 5 s y Polly
         alt Pago aprobado
             PAY-->>W: Aprobado
-            W->>DB: pedido Confirmado
+            W->>DB: pedido Confirmado (y su fila en el historial)
+            W->>STK: POST confirmar reserva (orderId)
+            STK-->>W: 200 OK (Reservada pasa a Confirmada)
             W->>MQ: ack
         else Pago rechazado
             PAY-->>W: Rechazado (motivo)
@@ -121,7 +126,17 @@ stateDiagram-v2
     Cancelado --> [*]
 ```
 
-La cancelación por parte del administrador no pasa por la SAGA: la `api` hace dos llamadas idempotentes antes de cambiar el estado. Primero devuelve el cobro (`RefundOrder` por gRPC a `payments`) y después libera el stock. Si cualquiera de las dos falla, el pedido sigue Confirmado y la API responde 503 para que el administrador reintente; repetir es seguro porque ambas operaciones no actúan dos veces. Se devuelve primero la plata para que, si algo falla a mitad de camino, lo peor que quede sea stock retenido de más y no stock a la venta de un pedido todavía confirmado.
+Cada cambio de estado queda en el historial del pedido (sección 5.2). La cancelación por parte del administrador no pasa por la SAGA: la `api` primero valida el motivo y escribe el cambio de estado **dentro de la transacción, sin confirmarla** (así los `CHECK` de la tabla ya se evaluaron), y recién después hace dos llamadas idempotentes: devuelve el cobro (`RefundOrder` por gRPC a `payments`) y libera el stock; al final confirma la transacción. Si la base rechaza el cambio, no se devolvió nada. Si falla cualquiera de las dos llamadas, la transacción se descarta: el pedido sigue Confirmado y la API responde 503 para que el administrador reintente; repetir es seguro porque ambas operaciones no actúan dos veces. Se devuelve primero la plata para que, si algo falla a mitad de camino, lo peor que quede sea stock retenido de más y no stock a la venta de un pedido todavía confirmado.
+
+**Dos administradores sobre el mismo pedido.** El cambio de estado se hace con la fila del pedido bloqueada (`SELECT ... FOR UPDATE` dentro de una transacción que abarca el guardado, la devolución y la liberación del stock). Si dos personas cancelan, o una entrega y otra cancela, a la vez, la segunda espera a que termine la primera, ya ve el estado nuevo y recibe **409**: el cobro se devuelve una sola vez y el historial queda con una sola fila del admin. Sin el bloqueo, ambas leían `Confirmado`, ambas llamaban a Pagos y a Inventario, y el pedido podía quedar `Entregado` con su cobro devuelto y su stock liberado. Si la espera supera los 30 s, responde 409 «Pedido en uso» y no se toca nada. El bloqueo solo lo toman los cambios del admin sobre pedidos Confirmados; la SAGA actualiza pedidos Pendientes, así que nunca se esperan entre sí. Costo aceptado: la transacción queda abierta durante las llamadas a Pagos e Inventario (unos segundos, hasta unos 20 s con las esperas y reintentos de Polly), lo cual es razonable para una acción manual del panel y poco frecuente.
+
+**Cancelar exige un motivo.** El admin escribe por qué cancela (3 a 200 caracteres, contados como caracteres y no como unidades UTF-16, igual que PostgreSQL: un emoji cuenta 1; el panel lo pide en un formulario y la API responde 400 sin él). Si se manda un motivo al entregar, también debe tener de 3 a 200 caracteres. Queda en el historial junto con el nombre y el `sub` de Keycloak de quien lo hizo, y la tabla lo exige con un `CHECK`: no se puede cancelar un pedido sin decir por qué.
+
+**Por qué el admin no puede cancelar un pedido Pendiente.** Es una decisión de diseño, no un olvido. Un pedido Pendiente está en manos de la SAGA y lo resuelve solo en segundos (o lo vence a los 15 minutos, sección 5.1). Si el admin lo cancelara a mano mientras el worker lo procesa, habría dos escritores sobre el mismo pedido: el worker podría reservar y cobrar un pedido ya cancelado, y habría que resolver esa carrera con compensaciones extra. Con la regla actual (solo se cancela lo Confirmado) cada estado tiene un único dueño: la SAGA decide hasta Confirmado o Rechazado, y el admin decide después.
+
+### Datos de entrega y contacto
+
+Todo pedido guarda cómo se entrega y cómo contactar al cliente: `DeliveryMethod` (`Retiro` en el local o `Envio` a domicilio), `DeliveryAddress` (obligatoria solo con `Envio`), `ContactPhone` (8 a 15 dígitos) y `ContactEmail`. La API los valida **antes** de reservar stock o cobrar (si faltan o son inválidos responde 400 y no se toca nada), la tabla `pedidos."Order"` los vuelve a exigir con restricciones `CHECK` (una fila inválida no entra ni por SQL directo) y la web aplica las mismas reglas en el paso 2 del checkout. Los datos forman parte de lo que identifica una compra repetida: la misma `Idempotency-Key` con otro carrito **o con otros datos de entrega** responde 409. El pedido los conserva aunque quede Rechazado, y el administrador los ve en el detalle del pedido para poder entregarlo o avisar al cliente.
 
 ### 5.1 Pedidos que se quedan Pendiente
 
@@ -138,9 +153,39 @@ Un pedido solo debería estar Pendiente unos segundos. Si no se resuelve, hay do
 
 **Por qué vence a los 15 minutos.** Un pedido que no se pudo procesar en ese tiempo ya no es útil para el cliente, y mientras tanto retiene la clave de idempotencia y, si llegó a reservar, también el stock. Al vencer se libera todo.
 
-**Qué pasa si vence mientras un worker lo está procesando.** El estado cambia con un `UPDATE ... WHERE Status = 'Pendiente'`, así que gana uno solo. Si gana el vencimiento, el worker que perdió libera el stock que haya reservado (si no, la reserva quedaría colgada de un pedido rechazado), y su cobro atrasado se rechaza porque `payments` ya dejó el pedido `Anulado` o `Reembolsado` ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)). Si gana la confirmación, el vencimiento no hace nada.
+**Qué pasa si vence mientras un worker lo está procesando.** El estado cambia con un `UPDATE ... WHERE Status = 'Pendiente'`, así que gana uno solo. Si gana el vencimiento, el worker que perdió libera el stock que haya reservado (si no, la reserva quedaría colgada de un pedido rechazado) y, si ya había cobrado, **devuelve ese cobro**. Si el cobro todavía no se había hecho, `payments` lo rechaza porque ya dejó el pedido `Anulado` o `Reembolsado` ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)). Si gana la confirmación, el vencimiento no hace nada.
 
 **Si falla la compensación del vencimiento** (por ejemplo `payments` no responde), el mensaje vuelve a la cola: en la reentrega la SAGA ve el pedido `Rechazado (Vencido)` y repite la devolución y la liberación, que son idempotentes. Si se agotan las entregas, el mensaje queda en `orders.dead` a la vista.
+
+### 5.2 Historial de estados
+
+Cada cambio de estado del pedido, el alta incluida, deja una fila en la tabla `pedidos."OrderStatusHistory"`: de qué estado a cuál, el motivo si fue un rechazo, **quién** lo hizo y **cuándo**. El admin lo ve en el detalle de cada pedido (`GET /api/v1/admin/orders/{id}/history`).
+
+| Cambio | Quién figura | Cómo se escribe |
+|---|---|---|
+| Alta del pedido (sin estado anterior → Pendiente) | **Cliente**, con el nombre y el `sub` de su token | Con el pedido, en la misma transacción |
+| Pendiente → Confirmado o Rechazado en la SAGA (incluye `Vencido`) | **Sistema**: `SAGA (worker)` | En la **misma sentencia SQL** que cambia el estado (`WITH changed AS (UPDATE ... RETURNING) INSERT ... SELECT FROM changed`) |
+| Pendiente → Confirmado o Rechazado en el checkout sincrónico de la API, o rechazo por RabbitMQ caído | **Sistema**: `Checkout (API)` | Con el pedido, en la misma transacción |
+| Confirmado → Entregado o Cancelado | **Admin**, con el nombre y el `sub` de su token; si cancela, también el **motivo** | Con el pedido, en la misma transacción, con la fila del pedido bloqueada (sección 5) |
+
+Además del nombre (que se muestra) se guarda el `sub` de Keycloak (`ActorId`), que no cambia aunque la persona cambie de nombre; el sistema no tiene id. Una tabla `CHECK` exige que las personas lleven id y el sistema no. El motivo de la cancelación va en la columna `Note`.
+
+**Por qué en la misma sentencia.** El estado cambia con un `UPDATE ... WHERE Status = 'Pendiente'` para que, entre dos workers, gane uno solo. El `INSERT` del historial toma las filas que devolvió ese `UPDATE`: quien pierde la carrera no cambia nada y tampoco escribe nada, y quien gana no puede cambiar el estado sin dejar su fila ni al revés. Así el estado y su historial no quedan desparejos, ni siquiera si el proceso muere a mitad de camino.
+
+**Qué no es.** Las republicaciones del barredor no son un cambio de estado y no figuran. Tampoco figuran los cambios de la reserva de stock (eso está en `StockReservation` y `StockMovement`). Es un registro de solo agregado: nada lo modifica y se borra junto con el pedido. Las filas se leen por el orden en que se escribieron (`Id`), no por la hora, para no depender de que los relojes coincidan.
+
+### 5.3 Devolución del cobro al rechazar
+
+El rechazo de un pedido solo deshace algo si ocurrió después de reservar el stock. Lo que se deshace depende del motivo:
+
+| Motivo | Qué se compensa | Orden |
+|---|---|---|
+| `SinStock`, `BrokerNoDisponible` | Nada: no se reservó ni cobró | — |
+| `StockNoDisponible`, `PagoFallido` | Se libera el stock; no hubo cobro | — |
+| `PagoNoDisponible` | Se libera el stock y se pide la devolución, por si el cobro se aplicó aunque la respuesta no llegó | Primero el stock (no depende de Pagos, así no queda retenido mientras Pagos está caído) y después la devolución |
+| `Vencido` | Se devuelve el cobro y se libera el stock | Primero la plata, como en la cancelación del admin |
+
+Además, si un worker cobra un pedido que otro ya había rechazado (carrera con el vencimiento), este worker libera su reserva y devuelve su cobro. Que no haya nada cobrado (`NothingCharged`) cuenta como hecho. Si `payments` no responde, el mensaje vuelve a la cola y en la reentrega se repiten los pasos (todos idempotentes). Si Pagos sigue caído durante las 5 entregas (unos 50 s con la pausa de 10 s), el mensaje termina en `orders.dead` a la vista: el pedido figura Rechazado y queda por confirmar a mano que no hay un cobro sin devolver.
 
 ## 6. Fallos de infraestructura
 
@@ -189,11 +234,11 @@ sequenceDiagram
     W2->>MQ: ack
 ```
 
-Si el mismo mensaje llegara de nuevo con el pedido ya Confirmado, el worker lo reconoce por el estado, envía el ack y termina sin repetir efectos.
+Si el mismo mensaje llegara de nuevo con el pedido ya Confirmado, el worker lo reconoce por el estado y no reserva ni cobra otra vez. Solo repite la confirmación de la reserva de stock, que es idempotente, por si la vez anterior falló; después envía el ack.
 
 ### 6.3 Falla de la propia compensación
 
-Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y **después** libera el stock. Si la liberación falla (por ejemplo, `api` no disponible momentáneamente), el worker **no confirma** el mensaje y lo devuelve a la cola. En la reentrega ve el pedido ya Rechazado y repite solo la liberación; como es idempotente, repetirla es seguro. Este orden evita que, si el worker cae entre ambos pasos, un pedido ya compensado se vuelva a reservar o cobrar. Tras `x-delivery-limit` (5) entregas fallidas el mensaje va al DLX y a la cola `orders.dead` para intervención manual: el pedido figura Rechazado y lo único pendiente es devolver el stock (la cola muerta lo deja a la vista). Un mensaje ilegible o de un pedido inexistente va directo a `orders.dead`, sin reintentos.
+Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y **después** compensa (libera el stock y, según el motivo, devuelve el cobro: sección 5.3). Si la compensación falla (por ejemplo, `api` no disponible momentáneamente), el worker **no confirma** el mensaje y lo devuelve a la cola. En la reentrega ve el pedido ya Rechazado y repite la compensación; como es idempotente, repetirla es seguro. Este orden evita que, si el worker cae entre ambos pasos, un pedido ya compensado se vuelva a reservar o cobrar. Tras `x-delivery-limit` (5) entregas fallidas el mensaje va al DLX y a la cola `orders.dead` para intervención manual: el pedido figura Rechazado y lo único pendiente es devolver el stock (la cola muerta lo deja a la vista). Un mensaje ilegible o de un pedido inexistente va directo a `orders.dead`, sin reintentos.
 
 ## 7. Tabla resumen de escenarios
 
@@ -203,13 +248,16 @@ Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y
 | Sin stock | La reserva responde 409 | Nada (no se reservó ni cobró) | **Rechazado** (SinStock) |
 | `api` de stock caída o lenta | Timeout y reintentos agotados al reservar | Liberar (idempotente) por si la reserva se aplicó | **Rechazado** (StockNoDisponible) |
 | Pago rechazado | `payments` devuelve Rechazado | Liberar stock | **Rechazado** (PagoFallido) |
-| `payments` caído o lento | Timeout, reintentos y circuit breaker | Liberar stock | **Rechazado** (PagoNoDisponible) |
+| `payments` caído o lento | Timeout, reintentos y circuit breaker | Liberar stock y pedir la devolución por si el cobro se aplicó (5.3) | **Rechazado** (PagoNoDisponible) |
 | RabbitMQ caído al crear | La publicación falla | Marcar el pedido Rechazado | **Rechazado** (BrokerNoDisponible), 503 al cliente |
 | Worker o RabbitMQ caídos tras el 202 | Cola durable conserva el mensaje | — | **Pendiente**, luego se resuelve |
 | La `api` cae entre guardar el pedido y publicarlo | El pedido existe pero no hay mensaje | El barredor del worker lo vuelve a publicar a los 2 min | **Pendiente** y luego **Confirmado** o **Rechazado** |
 | Pedido Pendiente más de 15 min | El sistema no pudo procesarlo (por ejemplo, el worker estuvo caído todo ese tiempo) | Devolver el cobro si lo hubo y liberar el stock | **Rechazado** (Vencido) |
 | Falla al confirmar tras cobrar | La actualización a Confirmado falla (BD no disponible) | Ninguna: se reintenta hacia adelante | **Pendiente** y luego **Confirmado**: el mensaje se reentrega y el cobro idempotente devuelve el mismo resultado |
+| Falla al confirmar la reserva de stock | El pedido ya quedó Confirmado, pero Inventario no responde al confirmar la reserva | Ninguna: el pedido y el stock descontado están bien; se reintenta solo la marca `Confirmada` | **Confirmado**; el mensaje se reentrega y repite únicamente la confirmación de la reserva (la reserva sigue `Reservada` hasta entonces; si el admin cancela en el medio, igual se devuelve) |
 | Mensaje duplicado | Idempotencia por estado, reserva y pago | — | Se procesa una sola vez |
+| Un worker cobra un pedido que otro ya rechazó (carrera con el vencimiento) | El `UPDATE` a Confirmado no aplica | Liberar la reserva y devolver el cobro | **Rechazado** (Vencido), sin plata cobrada |
+| Dos admins cambian el mismo pedido a la vez | La fila del pedido está bloqueada: el segundo espera | El segundo ve el estado nuevo y recibe 409; el cobro se devuelve una sola vez | **Cancelado** o **Entregado** (el que llegó primero) |
 | Dos compras del último stock | Reserva atómica: una gana | Ninguna para la ganadora | Una **Confirmado**, la otra **Rechazado** (SinStock) |
 | Falla la compensación | Reintentos y, luego, DLX | — | **Rechazado**; el stock queda por devolver a mano (el mensaje en `orders.dead` lo deja a la vista) |
 
@@ -228,7 +276,7 @@ Implementada con Polly (`Resilience.cs`). Un mismo pipeline, compartido por todo
 | Pago caído (reintentos agotados o circuito abierto) | `PagoNoDisponible`: se libera el stock y se rechaza el pedido |
 | Stock caído | `StockNoDisponible`; si la liberación falla se reencola (pausa de 10 s) |
 | Ack del mensaje | Manual, solo al llegar a un estado final del flujo |
-| Consumo | `prefetch 1`; 2 réplicas del worker como consumidores competidores (`deploy.replicas` en `docker-compose.yml`) |
+| Consumo | `prefetch 10` y un mensaje a la vez dentro de cada réplica; 2 réplicas del worker como consumidores competidores (`deploy.replicas` en `docker-compose.yml`) |
 
 Los cambios de estado del pedido son condicionales (`UPDATE ... WHERE Status = 'Pendiente'`), así que dos réplicas que reciban el mismo pedido no lo finalizan dos veces.
 
@@ -244,7 +292,9 @@ Los cambios de estado del pedido son condicionales (`UPDATE ... WHERE Status = '
 |---|---|---|
 | Ventana entre commit y publicación | Si la `api` cae justo después de guardar el pedido y antes de publicar, el pedido queda sin mensaje hasta que el barredor lo republica (hasta ~3 min; ver 5.1). No es un Outbox: no hay garantía instantánea | Patrón **Outbox** si hiciera falta publicar al instante |
 | Devolución del cobro | La cancelación del admin y el vencimiento llaman a `RefundOrder` ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)). Si `payments` no responde, el pedido no se cancela (503, el administrador reintenta) o el mensaje vuelve a la cola (vencimiento) | — |
-| Cobro cuyo resultado se perdió | Si el cobro se aprobó pero `payments` no llegó a responder (timeout), el pedido se rechaza como `PagoNoDisponible` sin devolver ese cobro | Pedir también la devolución al rechazar por `PagoNoDisponible` |
+| Reserva `Reservada` en un pedido Confirmado | Si Inventario falla al confirmar la reserva y se agotan las 5 entregas, el pedido queda Confirmado con la reserva `Reservada` en lugar de `Confirmada`. El stock está bien descontado y la cancelación del admin devuelve ambas; solo la marca no coincide | Revisar `orders.dead`: el mensaje queda a la vista |
+| Cobro cuyo resultado se perdió | Si el cobro se aprobó pero `payments` no llegó a responder (timeout), el pedido se rechaza como `PagoNoDisponible` y se pide la devolución (5.3). Si Pagos sigue caído tras las 5 entregas, el mensaje va a `orders.dead` y hay que confirmar a mano que no quedó un cobro sin devolver | Reintentar la devolución con una espera más larga que la de la cola |
+| Transacción abierta durante la cancelación | El bloqueo del pedido mantiene una transacción abierta mientras se llama a Pagos e Inventario (hasta unos 20 s) | Aceptado para una acción manual de admin; si se volviera frecuente, pasar a un estado intermedio `Cancelando` |
 | Orquestador único lógico | Todo el conocimiento del flujo está en el worker | Aceptable por la simplicidad; es la contracara de elegir orquestación |
 
 ## 11. Pruebas de la SAGA
@@ -261,3 +311,8 @@ Escenarios para probar la SAGA. Para cada tipo de falla, cómo ejecutarlo a mano
 8. Reenviar el mismo mensaje: verificar que no hay doble descuento ni doble cobro.
 9. Detener `api` (o bloquear `/internal/v1/stock`) durante el procesamiento: verificar reintentos y estado `StockNoDisponible` sin stock descontado.
 10. Provocar un fallo al confirmar el pedido tras el cobro: verificar que el mensaje se reentrega y termina Confirmado sin doble cobro.
+11. Comprar y mirar la reserva (`SELECT "Status" FROM catalogo."StockReservation"`): queda `Confirmada`. Cancelar el pedido desde el panel: la reserva pasa a `Liberada` y el stock vuelve.
+12. Abrir el detalle de un pedido en el panel de admin: el historial muestra el alta, el cambio de la SAGA y el del admin, cada uno con quién lo hizo y, si se canceló, el motivo.
+13. Dos administradores cancelan (o uno entrega y otro cancela) el mismo pedido a la vez: gana uno, el otro recibe 409 y el cobro se devuelve una sola vez.
+14. Repetir `POST /orders` con la misma `Idempotency-Key` y otro carrito (o otros datos de entrega): responde 409 y no crea ni devuelve ningún pedido.
+15. `POST /orders` sin forma de entrega, teléfono o email (o con `Envio` y sin dirección): responde 400 y no se reserva ni cobra nada.

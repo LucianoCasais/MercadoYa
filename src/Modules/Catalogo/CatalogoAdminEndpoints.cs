@@ -37,7 +37,7 @@ public static class CatalogoAdminEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Alta: producto + movimiento de stock 'Inicial' en una sola transaccion.
-        g.MapPost("", async (CreateProductRequest r, CatalogoDbContext db, ICatalogChangeNotifier catalog, CancellationToken ct) =>
+        g.MapPost("", async (CreateProductRequest r, CatalogoDbContext db, ICatalogChangeNotifier catalog, HttpContext http, CancellationToken ct) =>
         {
             var errors = ProductRules.ValidateCreate(r);
             if (errors.Count == 0 && !await db.Categories.AnyAsync(c => c.Id == r.CategoryId, ct))
@@ -51,13 +51,19 @@ public static class CatalogoAdminEndpoints
             db.Products.Add(p);
             await db.SaveChangesAsync(ct);
             if (p.Stock > 0)
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"""INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason") VALUES ({p.Id}, {p.Stock}, 'Inicial')""", ct);
+            {
+                // El historial de stock (modulo Inventario) registra quien dio de alta el producto: el admin del token.
+                var (adminId, adminName) = (TokenUser.Id(http.User), TokenUser.DisplayName(http.User, fallback: "Admin"));
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason","ActorType","ActorId","ActorName")
+                    VALUES ({p.Id}, {p.Stock}, 'Inicial', 'Admin', {adminId}, {adminName})
+                    """, ct);
+            }
             await tx.CommitAsync(ct);
             catalog.CatalogChanged();
             return Results.Created($"/api/v1/admin/products/{p.Id}", ToDto(p));
         }).WithSummary("Crear un producto")
-          .WithDescription("Crea el producto activo y registra su stock inicial como movimiento 'Inicial', en una sola transacción. " +
+          .WithDescription("Crea el producto activo y registra su stock inicial como movimiento 'Inicial' a nombre del admin, en una sola transacción. " +
                            "Responde 201 con el header `Location`.")
           .Produces<AdminProductDto>(StatusCodes.Status201Created)
           .ProducesValidationProblem();

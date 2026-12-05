@@ -34,6 +34,14 @@ public class CheckoutServiceTests
     {
         public int Reserves { get; private set; }
         public int Releases { get; private set; }
+        public int Confirms { get; private set; }
+        public bool ThrowOnConfirm { get; set; }
+        public Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct)
+        {
+            Confirms++;
+            if (ThrowOnConfirm) throw new HttpRequestException("stock caido");
+            return Task.FromResult(StockConfirmOutcome.Confirmed);
+        }
         public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct)
         {
             Reserves++;
@@ -61,11 +69,12 @@ public class CheckoutServiceTests
     private static readonly ProductInfo Cafe = new(2, "Cafe molido 250 g", 520000, true);
     private static readonly ProductInfo Baja = new(3, "Producto dado de baja", 100000, false);
 
-    private static CheckoutService Build(InMemoryOrders orders, ScriptedStock stock, ScriptedPayments payments) =>
+    private static CheckoutService Build(IOrderRepository orders, ScriptedStock stock, ScriptedPayments payments) =>
         new(new StubProducts(Yerba, Cafe, Baja), stock, payments, orders, NullLogger<CheckoutService>.Instance);
 
+    /// Pedido con los productos indicados y un retiro en el local con telefono y email validos (los datos de entrega son obligatorios).
     private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) =>
-        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList());
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), "Retiro", null, OrderSamples.Phone, OrderSamples.Email);
 
     [Fact]
     public async Task Compra_aprobada_queda_Confirmada_con_precios_congelados()
@@ -81,6 +90,89 @@ public class CheckoutServiceTests
         Assert.Equal(1, stock.Reserves);
         Assert.Equal(1, pay.Charges);
         Assert.Equal(0, stock.Releases);
+    }
+
+    [Fact]
+    public async Task Compra_aprobada_confirma_la_reserva_de_stock_despues_de_confirmar_el_pedido()
+    {
+        var stock = new ScriptedStock();
+        await Build(new InMemoryOrders(), stock, new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal(1, stock.Confirms);
+    }
+
+    [Fact]
+    public async Task Si_no_se_puede_confirmar_la_reserva_el_pedido_igual_queda_Confirmado()
+    {
+        var stock = new ScriptedStock { ThrowOnConfirm = true };
+        var r = await Build(new InMemoryOrders(), stock, new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Confirmado", r.Order!.Status);   // el stock ya esta descontado: la marca Confirmada se puede perder sin deshacer la compra
+        Assert.Equal(0, stock.Releases);
+    }
+
+    [Theory]
+    [InlineData(PaymentOutcome.Rejected)]
+    [InlineData(PaymentOutcome.Unavailable)]
+    public async Task Una_compra_rechazada_no_confirma_la_reserva(PaymentOutcome outcome)
+    {
+        var stock = new ScriptedStock();
+        await Build(new InMemoryOrders(), stock, new ScriptedPayments(outcome)).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal(0, stock.Confirms);
+        Assert.Equal(1, stock.Releases);
+    }
+
+    // ---- historial de estados (B3) ----
+    [Fact]
+    public async Task Compra_aprobada_deja_en_el_historial_el_alta_del_cliente_y_la_confirmacion_del_checkout()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(), new ScriptedPayments())
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None, buyerName: "Ana Gomez");
+
+        var history = Assert.Single(orders.Saved).History;
+        Assert.Equal(2, history.Count);
+        Assert.Null(history[0].FromStatus);
+        Assert.Equal(OrderStatus.Pendiente, history[0].ToStatus);
+        Assert.Equal(OrderActorType.Cliente, history[0].ActorType);
+        Assert.Equal("Ana Gomez", history[0].ActorName);
+        Assert.Equal(OrderStatus.Pendiente, history[1].FromStatus);
+        Assert.Equal(OrderStatus.Confirmado, history[1].ToStatus);
+        Assert.Equal(OrderActorType.Sistema, history[1].ActorType);
+        Assert.Equal("Checkout (API)", history[1].ActorName);
+    }
+
+    [Fact]
+    public async Task Compra_sin_nombre_en_el_token_figura_como_Cliente_en_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.Equal("Cliente", Assert.Single(orders.Saved).History[0].ActorName);
+    }
+
+    [Fact]
+    public async Task Compra_rechazada_deja_el_motivo_en_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        await Build(orders, new ScriptedStock(StockReserveOutcome.InsufficientStock), new ScriptedPayments())
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        var last = Assert.Single(orders.Saved).History.Last();
+        Assert.Equal(OrderStatus.Rechazado, last.ToStatus);
+        Assert.Equal(RejectionReason.SinStock, last.Reason);
+    }
+
+    [Fact]
+    public async Task Un_reintento_con_la_misma_clave_no_duplica_el_historial()
+    {
+        var orders = new InMemoryOrders();
+        var svc = Build(orders, new ScriptedStock(), new ScriptedPayments());
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        var before = Assert.Single(orders.Saved).History.Count;
+
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal(before, Assert.Single(orders.Saved).History.Count);
     }
 
     [Fact]
@@ -166,6 +258,159 @@ public class CheckoutServiceTests
         Assert.Equal(first.Order!.Id, second.Order!.Id);
         Assert.Equal(1, stock.Reserves);
         Assert.Equal(1, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Reintento_con_la_misma_clave_y_los_mismos_productos_en_otro_orden_es_el_mismo_pedido()
+    {
+        var svc = Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments());
+
+        var first = await svc.PlaceAsync("user-1", "key-1", Items((1, 2), (2, 1)), CancellationToken.None);
+        var second = await svc.PlaceAsync("user-1", "key-1", Items((2, 1), (1, 1), (1, 1)), CancellationToken.None);   // mismas lineas, desordenadas y repetidas
+
+        Assert.True(second.Replayed);
+        Assert.Equal(first.Order!.Id, second.Order!.Id);
+    }
+
+    [Theory]
+    [InlineData(1, 2)]   // misma clave, otra cantidad
+    [InlineData(2, 1)]   // misma clave, otro producto
+    public async Task Misma_clave_con_otro_carrito_no_devuelve_el_pedido_anterior_y_no_reserva_ni_cobra_de_nuevo(int productId, int quantity)
+    {
+        var stock = new ScriptedStock(); var pay = new ScriptedPayments();
+        var orders = new InMemoryOrders();
+        var svc = Build(orders, stock, pay);
+        await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        var r = await svc.PlaceAsync("user-1", "key-1", Items((productId, quantity)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.False(r.IsValid);
+        Assert.Null(r.Order);
+        Assert.False(r.Replayed);
+        Assert.Contains("clave", r.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(orders.Saved);
+        Assert.Equal(1, stock.Reserves);
+        Assert.Equal(1, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Misma_clave_con_otro_carrito_en_una_carrera_tambien_es_409()
+    {
+        // La otra request gana la carrera con otro carrito: en el primer intento no se ve, y al insertar ya existe.
+        var other = new Order { UserId = "user-1", IdempotencyKey = "key-1" };
+        other.Items.Add(new OrderItem { OrderId = other.Id, ProductId = 2, ProductName = "Otro", UnitPriceCents = 100, Quantity = 1 });
+        var svc = Build(new LateWinnerOrders(other), new ScriptedStock(), new ScriptedPayments());
+
+        var r = await svc.PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.Null(r.Order);
+    }
+
+    /// La clave aparece recien despues de intentar insertar (otra request la registro en el medio).
+    private sealed class LateWinnerOrders(Order winner) : IOrderRepository
+    {
+        private bool _inserted;
+        public Task<Order?> FindByKeyAsync(string userId, string key, CancellationToken ct) => Task.FromResult(_inserted ? winner : null);
+        public Task<Order?> FindByIdAsync(string userId, Guid orderId, CancellationToken ct) => Task.FromResult<Order?>(null);
+        public Task<bool> TryAddAsync(Order order, CancellationToken ct) { _inserted = true; return Task.FromResult(false); }
+        public Task SaveAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    // ---- datos de entrega y contacto (B4) ----
+    private static CreateOrderRequest WithDelivery(string? method, string? address, string? phone, string? email, params (int Id, int Qty)[] lines) =>
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), method, address, phone, email);
+
+    [Fact]
+    public async Task El_envio_guarda_la_direccion_el_telefono_y_el_email_con_el_pedido()
+    {
+        var orders = new InMemoryOrders();
+        var r = await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            WithDelivery(" Envio ", "  Av. Siempre Viva 742  ", " 11 5555-1234 ", " cliente@mercadoya.local ", (1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Envio", r.Order!.DeliveryMethod);
+        Assert.Equal("Av. Siempre Viva 742", r.Order.DeliveryAddress);   // sin espacios sobrantes
+        Assert.Equal("11 5555-1234", r.Order.ContactPhone);
+        Assert.Equal("cliente@mercadoya.local", r.Order.ContactEmail);
+        var saved = orders.Saved.Single();
+        Assert.Equal(DeliveryMethod.Envio, saved.DeliveryMethod);
+        Assert.Equal("Av. Siempre Viva 742", saved.DeliveryAddress);
+    }
+
+    [Fact]
+    public async Task El_retiro_no_lleva_direccion_aunque_se_envie_una()
+    {
+        var r = await Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            WithDelivery("Retiro", "Una direccion que no corresponde", OrderSamples.Phone, OrderSamples.Email, (1, 1)), CancellationToken.None);
+
+        Assert.True(r.IsValid);
+        Assert.Equal("Retiro", r.Order!.DeliveryMethod);
+        Assert.Null(r.Order.DeliveryAddress);
+    }
+
+    [Theory]
+    [InlineData(null, null, "11 5555-1234", "a@b.co", "forma de entrega")]
+    [InlineData("Correo", null, "11 5555-1234", "a@b.co", "forma de entrega")]
+    [InlineData("Envio", null, "11 5555-1234", "a@b.co", "dirección")]
+    [InlineData("Retiro", null, null, "a@b.co", "teléfono")]
+    [InlineData("Retiro", null, "123", "a@b.co", "teléfono")]
+    [InlineData("Retiro", null, "11 5555-1234", null, "email")]
+    [InlineData("Retiro", null, "11 5555-1234", "sin-arroba", "email")]
+    public async Task Sin_datos_de_entrega_validos_se_rechaza_sin_reservar_ni_cobrar_ni_guardar(string? method, string? address, string? phone, string? email, string expected)
+    {
+        var stock = new ScriptedStock(); var pay = new ScriptedPayments(); var orders = new InMemoryOrders();
+
+        var r = await Build(orders, stock, pay).PlaceAsync("user-1", "key-1", WithDelivery(method, address, phone, email, (1, 1)), CancellationToken.None);
+
+        Assert.False(r.IsValid);
+        Assert.Contains(expected, r.Error);
+        Assert.False(r.KeyReused);
+        Assert.Empty(orders.Saved);
+        Assert.Equal(0, stock.Reserves);
+        Assert.Equal(0, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Un_pedido_sin_ningun_dato_de_entrega_se_rechaza()
+    {
+        // Un cliente que no conoce los campos nuevos (cuerpo solo con items): 400 y no se crea nada.
+        var orders = new InMemoryOrders();
+        var r = await Build(orders, new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1",
+            new CreateOrderRequest([new OrderLineRequest(1, 1)]), CancellationToken.None);
+        Assert.False(r.IsValid);
+        Assert.Empty(orders.Saved);
+    }
+
+    [Fact]
+    public async Task Reintento_con_los_mismos_datos_y_el_email_en_otras_mayusculas_es_el_mismo_pedido()
+    {
+        var svc = Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments());
+        var first = await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", OrderSamples.Phone, "Cliente@MercadoYa.local", (1, 1)), CancellationToken.None);
+        var again = await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", OrderSamples.Phone, "cliente@mercadoya.local", (1, 1)), CancellationToken.None);
+
+        Assert.True(again.Replayed);
+        Assert.Equal(first.Order!.Id, again.Order!.Id);
+    }
+
+    [Theory]
+    [InlineData("Retiro", null, "11 5555-1234", "cliente@mercadoya.local")]   // otra forma de entrega
+    [InlineData("Envio", "Otra calle 999", "11 5555-1234", "cliente@mercadoya.local")]   // otra direccion
+    [InlineData("Envio", "Calle 12345", "11 4444-0000", "cliente@mercadoya.local")]   // otro telefono
+    [InlineData("Envio", "Calle 12345", "11 5555-1234", "otro@mercadoya.local")]   // otro email
+    public async Task Misma_clave_y_mismos_productos_pero_otros_datos_de_entrega_es_409(string method, string? address, string phone, string email)
+    {
+        var stock = new ScriptedStock(); var orders = new InMemoryOrders();
+        var svc = Build(orders, stock, new ScriptedPayments());
+        await svc.PlaceAsync("user-1", "key-1", WithDelivery("Envio", "Calle 12345", "11 5555-1234", "cliente@mercadoya.local", (1, 1)), CancellationToken.None);
+
+        var r = await svc.PlaceAsync("user-1", "key-1", WithDelivery(method, address, phone, email, (1, 1)), CancellationToken.None);
+
+        Assert.True(r.KeyReused);
+        Assert.Null(r.Order);
+        Assert.Single(orders.Saved);
+        Assert.Equal(1, stock.Reserves);
     }
 
     [Fact]

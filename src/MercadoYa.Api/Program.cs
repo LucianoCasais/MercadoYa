@@ -16,6 +16,7 @@ builder.Services.AddStockHttpClient(builder.Configuration);   // stock REAL (ree
 builder.Services.AddGrpcPaymentGateway(builder.Configuration);
 builder.Services.AddOrderMessaging(builder.Configuration);    // RabbitMQ + Checkout:Mode (Sync por defecto; Async desde que corre el worker)
 builder.Services.AddScoped<IProductLookup, CatalogProductLookup>();   // adaptador Pedidos -> Catalogo
+builder.Services.AddScoped<CheckoutService>();                       // la compra: solo la API (necesita IProductLookup)
 builder.Services.AddKeycloakAuth(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<DatabaseUnavailableHandler>();   // base caida -> 503 en vez de 500 (ver DatabaseUnavailable.cs)

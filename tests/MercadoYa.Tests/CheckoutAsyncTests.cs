@@ -62,7 +62,8 @@ public class CheckoutAsyncTests
     private static readonly ProductInfo Yerba = new(1, "Yerba mate 1 kg", 480000, true);
     private static readonly ProductInfo Cafe = new(2, "Cafe molido 250 g", 520000, true);
 
-    private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) => new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList());
+    private static CreateOrderRequest Items(params (int Id, int Qty)[] lines) =>
+        new(lines.Select(l => new OrderLineRequest(l.Id, l.Qty)).ToList(), "Retiro", null, OrderSamples.Phone, OrderSamples.Email);
 
     private static CheckoutService Build(InMemoryOrders orders, CountingStock stock, CountingPayments pay, IOrderPublisher? publisher, CheckoutMode mode) =>
         new(new StubProducts(Yerba, Cafe), stock, pay, orders, NullLogger<CheckoutService>.Instance, publisher, new CheckoutOptions(mode));
@@ -115,6 +116,26 @@ public class CheckoutAsyncTests
         Assert.Equal(OrderStatus.Rechazado, saved.Status);
         Assert.Equal(RejectionReason.BrokerNoDisponible, saved.Reason);
         Assert.Equal(0, stock.Calls);   // todavia no se habia reservado nada: no hay que compensar
+    }
+
+    [Fact]
+    public async Task Async_el_pedido_Pendiente_deja_solo_el_alta_en_el_historial_y_con_el_broker_caido_se_suma_el_rechazo()
+    {
+        var ok = new InMemoryOrders();
+        await Build(ok, new CountingStock(), new CountingPayments(), new RecordingPublisher(), CheckoutMode.Async)
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None, buyerName: "Ana Gomez");
+        var created = Assert.Single(Assert.Single(ok.Saved).History);   // la confirmacion la escribe la SAGA del worker, no la API
+        Assert.Null(created.FromStatus);
+        Assert.Equal(OrderStatus.Pendiente, created.ToStatus);
+        Assert.Equal("Ana Gomez", created.ActorName);
+
+        var down = new InMemoryOrders();
+        await Build(down, new CountingStock(), new CountingPayments(), new RecordingPublisher(fail: true), CheckoutMode.Async)
+            .PlaceAsync("user-1", "key-2", Items((1, 1)), CancellationToken.None);
+        var history = Assert.Single(down.Saved).History;
+        Assert.Equal(2, history.Count);
+        Assert.Equal(RejectionReason.BrokerNoDisponible, history[1].Reason);
+        Assert.Equal("Checkout (API)", history[1].ActorName);
     }
 
     [Fact]

@@ -32,7 +32,7 @@
       @if (isEdit) {
         <div class="fld">
           <span class="lbl">Stock actual</span>
-          <p class="ro">{{ stock() }} unidades <span class="muted">· se ajusta desde el listado</span></p>
+          <p class="ro">{{ stock() }} unidades <span class="muted">· se ajusta desde el listado ·</span> <a [routerLink]="['/admin/productos', id(), 'historial']">Ver historial</a></p>
         </div>
       } @else {
         <div class="fld">

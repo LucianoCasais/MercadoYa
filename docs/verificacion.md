@@ -9,29 +9,29 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 27/11 sobre el sistema recién levantado, y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 31 de 31 comprobaciones OK por script (API y base), corrida el 03/12 sobre el sistema recién levantado (después se agregaron la 9d y la 9e, cancelar sin motivo y motivo en el historial, que quedan por correr), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
-| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 19 endpoints con cada rol) | **9 de 9** endpoints de admin: 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
-| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (02/12) | **94,9 %** de líneas y 88,9 % de ramas (meta 50 %). Contando el código generado: 74,3 % |
+| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
+| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (04/12) | **95,6 %** de líneas y 91 % de ramas (meta 50 %). Contando el código generado: 76,9 % |
 | 0 errores críticos abiertos | Pruebas de fallo y E2E | Ninguno abierto; el único hallazgo (menor) ya está corregido (sección 4) |
 
-### Cobertura por proyecto (02/12/2026)
+### Cobertura por proyecto (04/12/2026, 683 tests)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
 | Inventario / Shared | 100 % | 100 % |
-| Payments | 98,6 % | 46,2 % |
-| Pedidos | 95,7 % | 71,7 % |
-| Catálogo | 94,7 % | 89,5 % |
+| Payments | 99,3 % | 46,4 % |
+| Catálogo | 96,6 % | 90,2 % |
+| Pedidos | 95,8 % | 75,2 % |
 | API | 93,6 % | 93,6 % |
 | Worker | 76,1 % | 76,1 % |
-| **Total** | **94,9 %** (88,9 % de ramas) | 74,3 % (68,3 % de ramas) |
+| **Total** | **95,6 %** (91 % de ramas) | 76,9 % (72,9 % de ramas) |
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 435 tests, todos correctos (02/12). Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s); **la cobertura no se volvió a medir con esos 748**, así que la tabla de arriba sigue siendo la de los 683. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -61,7 +61,7 @@ La primera medición mostró dos problemas en redes lentas, que se corrigieron:
 - **La app se descargaba dos veces.** Para saber si había sesión, Keycloak redirigía toda la página y volvía. Ahora la consulta se hace en un iframe oculto (`silent-check-sso.html`).
 - **nginx no comprimía.** Se activó gzip, y el JS principal pasó de 277 KB a 86 KB.
 
-### 1.2 Permisos de los endpoints de admin (27/11/2026)
+### 1.2 Permisos de los endpoints de admin (03/12/2026)
 
 Script que lee del Swagger todos los endpoints y los llama con cada tipo de usuario. Si se agrega un endpoint, queda incluido sin cambiar el script. Usa ids que no existen y cuerpos vacíos, así que no modifica datos:
 
@@ -73,6 +73,7 @@ python tests/e2e/verificar_permisos.py
 |---|---|---|---|---|---|
 | `GET /api/v1/admin/orders` | 401 | 401 | 403 | 403 | 200 |
 | `GET /api/v1/admin/orders/{id}` | 401 | 401 | 403 | 403 | 404 (id inexistente) |
+| `GET /api/v1/admin/orders/{id}/history` | 401 | 401 | 403 | 403 | 404 (id inexistente) |
 | `PATCH /api/v1/admin/orders/{id}/status` | 401 | 401 | 403 | 403 | 400 (cuerpo vacío) |
 | `GET /api/v1/admin/products` | 401 | 401 | 403 | 403 | 200 |
 | `POST /api/v1/admin/products` | 401 | 401 | 403 | 403 | 400 (cuerpo vacío) |
@@ -80,6 +81,7 @@ python tests/e2e/verificar_permisos.py
 | `PUT /api/v1/admin/products/{id}` | 401 | 401 | 403 | 403 | 400 (cuerpo vacío) |
 | `DELETE /api/v1/admin/products/{id}` | 401 | 401 | 403 | 403 | 404 (id inexistente) |
 | `PATCH /api/v1/admin/products/{id}/stock` | 401 | 401 | 403 | 403 | 400 (cuerpo vacío) |
+| `GET /api/v1/admin/products/{id}/stock/history` | 401 | 401 | 403 | 403 | 404 (id inexistente) |
 
 Los endpoints internos del worker (`POST /internal/v1/stock/reservations`, `.../{orderId}/confirm` y `.../{orderId}/release`) se prueban al revés: responden 401 sin token o con token falsificado, 403 para cliente y admin, y solo el worker entra.
 
@@ -99,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 27/11/2026 sobre el sistema recién levantado de cero, 31 de 31 OK.
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 03/12/2026 sobre el sistema recién levantado de cero, 31 de 31 OK.
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -117,7 +119,7 @@ Para repetirla a mano conviene este orden, porque algunos puntos dependen de dat
 | 5 | Compra de $ 9,99 (una unidad) | Rechazado (PagoFallido); el stock vuelve |
 | 6 | El admin ve los pedidos | Con su estado |
 | 7 | Alta, edición y baja de un producto | La tienda refleja cada cambio |
-| 8 | Ajuste de stock +5 | Cambia el stock y queda el movimiento `Ajuste` |
+| 8 | Ajuste de stock +5 | Cambia el stock, queda el movimiento `Ajuste` y el historial de stock lo muestra primero, firmado por el admin y con el stock que quedó |
 | 9 | Entregado y Cancelado | Cancelar devuelve el cobro y libera el stock; un pedido Entregado ya no se puede cancelar (409) |
 | 10 | Dos compras del último stock | Una Confirmada y una Rechazada (SinStock); stock 0 |
 | 11 | Payments caído | Rechazado (PagoNoDisponible); el stock vuelve |

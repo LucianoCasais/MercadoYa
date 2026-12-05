@@ -264,6 +264,26 @@ public sealed class PaymentProcessorTests(PaymentsDbFixture pg)
         while (watch.Elapsed < time) Thread.SpinWait(20);
     }
 
+    // ---- Motivo del rechazo: lista cerrada (CHECK de PaymentRecord) ----
+
+    [Theory]
+    [InlineData("Rechazado", "tarjeta vencida")]   // texto libre
+    [InlineData("Rechazado", null)]                // rechazo sin motivo
+    [InlineData("Aprobado", "ImporteRechazado")]   // motivo en un cobro aprobado
+    public async Task El_motivo_es_de_una_lista_cerrada_y_solo_en_los_rechazos(string status, string? reason)
+    {
+        await using var db = pg.NewContext();
+        db.Payments.Add(new PaymentRecord { OrderId = Guid.NewGuid(), AmountCents = 999, Status = status, Reason = reason });
+
+        var ex = await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => db.SaveChangesAsync());
+
+        Assert.Equal("23514", Assert.IsType<Npgsql.PostgresException>(ex.InnerException).SqlState);
+    }
+
+    [Fact]
+    public void El_motivo_guardado_es_un_codigo_y_no_texto_libre() =>
+        Assert.Equal("ImporteRechazado", PaymentRules.RejectedReason);
+
     [Fact]
     public async Task Devolucion_con_pedido_vacio_o_importe_no_positivo_se_rechaza_sin_registrar()
     {

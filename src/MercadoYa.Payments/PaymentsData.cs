@@ -38,6 +38,6 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             e.ToTable("PaymentRecord");
             e.HasIndex(x => x.OrderId).IsUnique();
             e.Property(x => x.Status).HasMaxLength(12);
-            e.Property(x => x.Reason).HasMaxLength(40);
+            e.Property(x => x.Reason).HasMaxLength(20);
         });
 }

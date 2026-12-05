@@ -31,7 +31,11 @@ enum PaymentStatus {
 
 message ChargeOrderReply {
   PaymentStatus status = 1;
-  string reason = 2;        // motivo cuando es RECHAZADO
+  // Motivo cuando es RECHAZADO, de una lista cerrada:
+  //   ImporteRechazado  la regla del cobro simulado rechazo el importe (centavos terminados en 999)
+  //   CobroReembolsado  el pedido ya se cobro y se devolvio: no se vuelve a cobrar
+  //   PedidoAnulado     se pidio la devolucion antes de cobrar: no se cobra
+  string reason = 2;
 }
 
 // Devolucion del cobro de un pedido que se cancela o vence. Siempre por el total: amount_cents tiene que ser el importe cobrado.

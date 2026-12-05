@@ -27,6 +27,33 @@ public class GrpcPaymentGatewayCodesTests
     [InlineData(StatusCode.Unimplemented, false)]
     public void Solo_se_reintentan_los_errores_que_pueden_andar_en_el_proximo_intento(StatusCode code, bool transient) =>
         Assert.Equal(transient, GrpcPaymentGateway.IsTransient(code));
+
+    [Fact]
+    public void AddGrpcPaymentGateway_limita_la_espera_para_reconectarse_a_Payments()
+    {
+        // Con la espera por defecto (hasta 120 s), tras una caida larga de Payments un worker seguia rechazando pedidos por
+        // PagoNoDisponible hasta 2 minutos despues de que Payments volviera (medido el 04/12 con docker compose).
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Payments:GrpcUrl"] = "http://payments.test",
+            ["Keycloak:TokenUrl"] = "http://keycloak.test/token",
+            ["Keycloak:ClientId"] = "orders-worker",
+            ["Keycloak:ClientSecret"] = "secreto",
+        }).Build();
+        using var sp = new ServiceCollection().AddLogging().AddGrpcPaymentGateway(config).BuildServiceProvider();
+
+        // El nombre del cliente lo pone Grpc.Net.ClientFactory: se toma de la configuracion registrada.
+        var name = Assert.Single(sp.GetServices<Microsoft.Extensions.Options.IConfigureOptions<Grpc.Net.ClientFactory.GrpcClientFactoryOptions>>()
+            .OfType<Microsoft.Extensions.Options.ConfigureNamedOptions<Grpc.Net.ClientFactory.GrpcClientFactoryOptions>>()
+            .Select(o => o.Name).Distinct());
+        var factoryOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Grpc.Net.ClientFactory.GrpcClientFactoryOptions>>().Get(name);
+        var channel = new GrpcChannelOptions();
+        foreach (var configure in factoryOptions.ChannelOptionsActions) configure(channel);
+
+        Assert.Equal(TimeSpan.FromSeconds(5), channel.MaxReconnectBackoff);
+        Assert.Equal(GrpcPaymentGatewayExtensions.MaxReconnectBackoff, channel.MaxReconnectBackoff);
+        Assert.True(channel.ThrowOperationCanceledOnCancellation);
+    }
 }
 
 /// GrpcPaymentGateway contra el servicio Payments REAL en memoria (PaymentsHost: auth, gRPC, BD payments en PostgreSQL).
@@ -111,7 +138,7 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
     {
         var r = await Gateway(_host.Server.CreateHandler()).ChargeAsync(Guid.NewGuid(), 999, CancellationToken.None);
 
-        Assert.Equal((PaymentOutcome.Rejected, "Pago simulado rechazado"), (r.Outcome, r.Reason));
+        Assert.Equal((PaymentOutcome.Rejected, "ImporteRechazado"), (r.Outcome, r.Reason));
     }
 
     [Fact]
@@ -241,7 +268,7 @@ public sealed class GrpcPaymentGatewayTests(PaymentsDbFixture pg) : IDisposable
         var late = await gw.ChargeAsync(order, 480000, CancellationToken.None);
 
         Assert.Equal(RefundOutcome.NothingCharged, r);
-        Assert.Equal((PaymentOutcome.Rejected, "Pedido anulado antes del cobro"), (late.Outcome, late.Reason));
+        Assert.Equal((PaymentOutcome.Rejected, "PedidoAnulado"), (late.Outcome, late.Reason));
     }
 
     [Fact]

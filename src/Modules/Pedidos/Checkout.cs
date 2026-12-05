@@ -5,9 +5,13 @@ namespace MercadoYa.Modules.Pedidos;
 
 // ---- DTOs de la API (POST /api/v1/orders) ----
 public sealed record OrderLineRequest(int ProductId, int Quantity);
-public sealed record CreateOrderRequest(IReadOnlyList<OrderLineRequest>? Items);
+/// DeliveryMethod es "Retiro" (en el local) o "Envio" (a domicilio). DeliveryAddress solo se usa con Envio. Telefono y email de contacto
+/// son siempre obligatorios.
+public sealed record CreateOrderRequest(IReadOnlyList<OrderLineRequest>? Items, string? DeliveryMethod = null, string? DeliveryAddress = null,
+    string? ContactPhone = null, string? ContactEmail = null);
 public sealed record OrderLineResponse(int ProductId, string ProductName, long UnitPriceCents, int Quantity);
-public sealed record OrderResponse(Guid Id, string Status, string? Reason, long TotalCents, DateTimeOffset CreatedAt, IReadOnlyList<OrderLineResponse> Items, string BuyerName = "");
+public sealed record OrderResponse(Guid Id, string Status, string? Reason, long TotalCents, DateTimeOffset CreatedAt, IReadOnlyList<OrderLineResponse> Items, string BuyerName,
+    string DeliveryMethod, string? DeliveryAddress, string ContactPhone, string ContactEmail);
 
 // ---- Puertos: el modulo Pedidos no conoce a Catalogo, Inventario ni Payments, solo estas interfaces. ----
 public sealed record ProductInfo(int Id, string Name, long PriceCents, bool Active);
@@ -59,10 +63,13 @@ public interface IOrderRepository
 }
 
 /// Accepted = el pedido quedo Pendiente y se publico a RabbitMQ (modo Async, responde 202). BrokerDown = no se pudo publicar (503).
-public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false)
+/// KeyReused = la clave de idempotencia ya se uso para un pedido con otro contenido (409): no se devuelve ese pedido ni se crea otro.
+public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false, bool KeyReused = false)
 {
     public bool IsValid => Error is null;
     public static PlaceOrderResult Fail(string error) => new(null, error, false);
+    public static PlaceOrderResult Reused() => new(null,
+        "Esa clave de idempotencia ya se usó para un pedido con otro contenido. Para hacer un pedido nuevo hay que usar una clave nueva.", false, KeyReused: true);
 }
 
 /// Checkout. Dos modos (Checkout:Mode, ver CheckoutOptions):
@@ -89,10 +96,12 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
 
         var lines = Normalize(request?.Items, out var error);
         if (lines is null) return PlaceOrderResult.Fail(error!);
+        var delivery = DeliveryInfo.Parse(request?.DeliveryMethod, request?.DeliveryAddress, request?.ContactPhone, request?.ContactEmail, out var deliveryError);
+        if (delivery is null) return PlaceOrderResult.Fail(deliveryError!);
 
         // Reintento de una request ya procesada (doble clic, reintento de red): se devuelve el mismo pedido.
         var existing = await orders.FindByKeyAsync(userId, key, ct);
-        if (existing is not null) return new PlaceOrderResult(ToResponse(existing), null, true);
+        if (existing is not null) return Replay(existing, lines, delivery);
 
         var found = await products.GetAsync(lines.Select(l => l.ProductId).ToArray(), ct);
         foreach (var l in lines)
@@ -100,20 +109,20 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
                 return PlaceOrderResult.Fail($"El producto {l.ProductId} no existe o no esta disponible.");
 
         var order = new Order { UserId = userId, IdempotencyKey = key, BuyerName = BuyerInfo.Clean(buyerName) };
+        order.SetDelivery(delivery);
         foreach (var l in lines)
         {
             var p = found[l.ProductId];
             order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = p.Id, ProductName = p.Name, UnitPriceCents = p.PriceCents, Quantity = l.Quantity });
         }
         order.TotalCents = order.Items.Sum(i => i.UnitPriceCents * i.Quantity);   // precios congelados al comprar
+        order.RecordCreation(OrderActor.Cliente(order.BuyerName, userId));   // primera fila del historial de estados
 
         if (!await orders.TryAddAsync(order, ct))
         {
             // Dos requests simultaneas con la misma clave: gano la otra.
             existing = await orders.FindByKeyAsync(userId, key, ct);
-            return existing is null
-                ? PlaceOrderResult.Fail("No se pudo registrar el pedido.")
-                : new PlaceOrderResult(ToResponse(existing), null, true);
+            return existing is null ? PlaceOrderResult.Fail("No se pudo registrar el pedido.") : Replay(existing, lines, delivery);
         }
 
         if (options?.Mode == CheckoutMode.Async) return await PublishAsync(order, correlationId, ct);
@@ -124,7 +133,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             if (reserve == StockReserveOutcome.Unavailable) await ReleaseSafelyAsync(order.Id, ct);   // por si la reserva se aplico
             order.TryTransition(OrderStatus.Rechazado,
-                reserve == StockReserveOutcome.InsufficientStock ? RejectionReason.SinStock : RejectionReason.StockNoDisponible);
+                reserve == StockReserveOutcome.InsufficientStock ? RejectionReason.SinStock : RejectionReason.StockNoDisponible, OrderActor.Checkout);
             await orders.SaveAsync(ct);
             return new PlaceOrderResult(ToResponse(order), null, false);
         }
@@ -134,19 +143,30 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         switch (payment.Outcome)
         {
             case PaymentOutcome.Approved:
-                order.TryTransition(OrderStatus.Confirmado);
+                order.TryTransition(OrderStatus.Confirmado, actor: OrderActor.Checkout);
                 break;
             case PaymentOutcome.Rejected:
                 await ReleaseSafelyAsync(order.Id, ct);
-                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoFallido);
+                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoFallido, OrderActor.Checkout);
                 break;
             default:
                 await ReleaseSafelyAsync(order.Id, ct);
-                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoNoDisponible);
+                order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoNoDisponible, OrderActor.Checkout);
                 break;
         }
         await orders.SaveAsync(ct);
+        if (order.Status == OrderStatus.Confirmado) await ConfirmSafelyAsync(order.Id, ct);   // despues de guardar el pedido, como la SAGA
         return new PlaceOrderResult(ToResponse(order), null, false);
+    }
+
+    /// Reintento con una clave ya usada: si el carrito es el mismo se devuelve el pedido existente; si es otro, la clave se reutilizo
+    /// por error y devolver aquel pedido haria creer que se compro lo nuevo. Se compara producto y cantidad (precios y nombres no) y
+    /// los datos de entrega y contacto: la misma compra con otra direccion tambien es otro pedido.
+    private static PlaceOrderResult Replay(Order existing, IReadOnlyList<OrderLineRequest> lines, DeliveryInfo delivery)
+    {
+        var same = existing.Items.Count == lines.Count && delivery.Matches(existing)
+            && existing.Items.OrderBy(i => i.ProductId).Zip(lines, (i, l) => i.ProductId == l.ProductId && i.Quantity == l.Quantity).All(x => x);
+        return same ? new PlaceOrderResult(ToResponse(existing), null, true) : PlaceOrderResult.Reused();
     }
 
     /// Modo Async: el pedido ya esta guardado como Pendiente; se publica OrderRequested y se responde sin esperar a la SAGA.
@@ -162,7 +182,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             // Sin mensaje no hay quien procese el pedido: se rechaza ya (nada que compensar, todavia no se reservo stock).
             logger.LogError(ex, "No se pudo publicar el pedido {OrderId}; se rechaza por BrokerNoDisponible", order.Id);
-            order.TryTransition(OrderStatus.Rechazado, RejectionReason.BrokerNoDisponible);
+            order.TryTransition(OrderStatus.Rechazado, RejectionReason.BrokerNoDisponible, OrderActor.Checkout);
             await orders.SaveAsync(ct);
             return new PlaceOrderResult(ToResponse(order), "No pudimos enviar el pedido a procesar.", false, BrokerDown: true);
         }
@@ -195,7 +215,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
     public static OrderResponse ToResponse(Order o) => new(
         o.Id, o.Status.ToString(), o.Reason?.ToString(), o.TotalCents, o.CreatedAt,
         o.Items.OrderBy(i => i.ProductId).Select(i => new OrderLineResponse(i.ProductId, i.ProductName, i.UnitPriceCents, i.Quantity)).ToList(),
-        o.BuyerName);
+        o.BuyerName, o.DeliveryMethod.ToString(), o.DeliveryAddress, o.ContactPhone, o.ContactEmail);
 
     private async Task<StockReserveOutcome> ReserveAsync(Order order, IReadOnlyList<OrderLineRequest> lines, CancellationToken ct)
     {
@@ -214,6 +234,22 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         {
             logger.LogError(ex, "Fallo el cobro del pedido {OrderId}", order.Id);
             return new PaymentResult(PaymentOutcome.Unavailable, "Servicio de pagos no disponible");
+        }
+    }
+
+    /// Marca la reserva como Confirmada. Si falla no se deshace nada: el pedido ya esta Confirmado y el stock descontado; en modo Sync
+    /// no hay reintento, y la reserva Reservada igual se devuelve si el admin cancela el pedido.
+    private async Task ConfirmSafelyAsync(Guid orderId, CancellationToken ct)
+    {
+        try
+        {
+            var outcome = await stock.ConfirmAsync(orderId, ct);
+            if (outcome != StockConfirmOutcome.Confirmed)
+                logger.LogError("El pedido {OrderId} esta Confirmado pero su reserva de stock no se pudo confirmar: {Outcome}", orderId, outcome);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo confirmar la reserva de stock del pedido {OrderId}", orderId);
         }
     }
 

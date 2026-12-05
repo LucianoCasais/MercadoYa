@@ -15,7 +15,7 @@ public sealed class FakePaymentGateway : IPaymentGateway
 {
     public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct) =>
         Task.FromResult(amountCents % 1000 == 999
-            ? new PaymentResult(PaymentOutcome.Rejected, "Pago simulado rechazado")
+            ? new PaymentResult(PaymentOutcome.Rejected, "ImporteRechazado")
             : new PaymentResult(PaymentOutcome.Approved));
 }
 

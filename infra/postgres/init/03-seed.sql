@@ -9,8 +9,9 @@ INSERT INTO catalogo."Category" ("Name","ParentId") VALUES
   ('Verdulería', NULL),
   ('Limpieza y Perfumería', NULL);
 
-INSERT INTO catalogo."Category" ("Name","ParentId")
-SELECT v.n, t."Id"
+-- Subcategorias: nivel 2, debajo de una raiz (nivel 1).
+INSERT INTO catalogo."Category" ("Name","ParentId","Level","ParentLevel")
+SELECT v.n, t."Id", 2, 1
 FROM (VALUES
   ('Aceites y Vinagres','Almacén'),
   ('Fideos y Arroz','Almacén'),
@@ -39,8 +40,9 @@ FROM (VALUES
 ) AS v(n,top)
 JOIN catalogo."Category" t ON t."Name" = v.top AND t."ParentId" IS NULL;
 
-INSERT INTO catalogo."Category" ("Name","ParentId")
-SELECT v.n, s."Id"
+-- Hojas: nivel 3, debajo de una subcategoria (nivel 2).
+INSERT INTO catalogo."Category" ("Name","ParentId","Level","ParentLevel")
+SELECT v.n, s."Id", 3, 2
 FROM (VALUES
   ('Aceite de girasol','Aceites y Vinagres','Almacén'),
   ('Aceite de oliva','Aceites y Vinagres','Almacén'),
@@ -176,5 +178,6 @@ JOIN catalogo."Category" t ON t."Name" = v.top  AND t."ParentId" IS NULL
 JOIN catalogo."Category" s ON s."Name" = v.sub  AND s."ParentId" = t."Id"
 JOIN catalogo."Category" l ON l."Name" = v.leaf AND l."ParentId" = s."Id";
 
-INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason")
-SELECT "Id","Stock",'Inicial' FROM catalogo."Product";
+-- Stock con el que nace cada producto de prueba: primer movimiento de su historial, hecho por el sistema.
+INSERT INTO catalogo."StockMovement" ("ProductId","Delta","Reason","ActorType","ActorName")
+SELECT "Id","Stock",'Inicial','Sistema','Datos de prueba (seed)' FROM catalogo."Product";

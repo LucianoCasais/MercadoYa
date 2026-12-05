@@ -1,4 +1,5 @@
 using MercadoYa.Modules.Inventario;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace MercadoYa.Tests;
@@ -23,10 +24,18 @@ public sealed class StockServiceTests(PostgresFixture pg)
         await new StockService(db).ReleaseAsync(orderId, "Liberacion", Ct);
     }
 
-    private async Task<AdjustResult> AdjustAsync(int productId, int delta)
+    private static readonly StockActor Admin = new(StockActorTypes.Admin, "sub-admin-1", "Ana Admin");
+
+    private async Task<AdjustResult> AdjustAsync(int productId, int delta, StockActor? admin = null)
     {
         await using var db = pg.NewContext();
-        return await new StockService(db).AdjustAsync(productId, delta, Ct);
+        return await new StockService(db).AdjustAsync(productId, delta, admin ?? Admin, Ct);
+    }
+
+    private async Task<StockHistoryDto?> HistoryAsync(int productId, int page = 1, int pageSize = 20)
+    {
+        await using var db = pg.NewContext();
+        return await new StockService(db).HistoryAsync(productId, page, pageSize, Ct);
     }
 
     // ---- Reserva ----
@@ -313,5 +322,104 @@ public sealed class StockServiceTests(PostgresFixture pg)
         var p = await pg.NewProductAsync(stock: 0, active: false);
 
         Assert.Equal((AdjustOutcome.Adjusted, 8), ((await AdjustAsync(p, 8)).Outcome, (await pg.StockOfAsync(p))));
+    }
+
+    // ---- Historial: quien hizo cada movimiento ----
+
+    [Fact]
+    public async Task El_ajuste_queda_firmado_por_el_admin_con_su_usuario()
+    {
+        var p = await pg.NewProductAsync(stock: 5);
+
+        await AdjustAsync(p, 3);
+
+        Assert.Equal(("Ajuste", "Admin", (string?)"sub-admin-1", "Ana Admin"), Assert.Single(await pg.ActorsOfAsync(p)));
+    }
+
+    [Fact]
+    public async Task Reservas_y_liberaciones_quedan_firmadas_por_el_sistema_sin_usuario()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+
+        await ReserveAsync(order, (p, 2));
+        await ReleaseAsync(order, "Cancelacion");
+
+        var actors = await pg.ActorsOfAsync(p);
+        Assert.Equal(new[] { "Venta", "Cancelacion" }, actors.Select(a => a.Reason));
+        Assert.All(actors, a => Assert.Equal(("Sistema", (string?)null, "Procesamiento de pedidos"), (a.ActorType, a.ActorId, a.ActorName)));
+    }
+
+    [Fact]
+    public async Task La_base_rechaza_un_ajuste_que_no_hizo_un_admin_y_el_stock_no_cambia()
+    {
+        var p = await pg.NewProductAsync(stock: 5);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => AdjustAsync(p, 1, StockActor.Pedidos));
+
+        Assert.Equal(5, await pg.StockOfAsync(p));   // el UPDATE del stock estaba en la misma transaccion y se deshizo
+        Assert.Empty(await pg.ActorsOfAsync(p));
+    }
+
+    [Fact]
+    public async Task El_historial_va_del_mas_nuevo_al_mas_viejo_con_el_stock_que_quedo_despues()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        await AdjustAsync(p, 5);                          // 15
+        var order = Guid.NewGuid();
+        await ReserveAsync(order, (p, 4));                // 11
+        await ReleaseAsync(order, "Liberacion");          // 15
+        await AdjustAsync(p, -2);                         // 13
+
+        var h = await HistoryAsync(p);
+
+        Assert.StartsWith("Producto ", h!.ProductName);
+        Assert.Equal((13, 4), (h.Stock, h.Total));
+        Assert.Equal(new[] { ("Ajuste", -2, 13), ("Liberacion", 4, 15), ("Venta", -4, 11), ("Ajuste", 5, 15) },
+            h.Items.Select(i => (i.Reason, i.Delta, i.StockAfter)));
+        Assert.Equal(new Guid?[] { null, order, order, null }, h.Items.Select(i => i.OrderId));
+        Assert.Equal(("Admin", (string?)"sub-admin-1", "Ana Admin"), (h.Items[0].ActorType, h.Items[0].ActorId, h.Items[0].ActorName));
+    }
+
+    [Fact]
+    public async Task El_historial_se_pagina_y_cuenta_el_total()
+    {
+        var p = await pg.NewProductAsync(stock: 0);
+        for (var i = 1; i <= 5; i++) await AdjustAsync(p, i);   // +1 ... +5: queda en 15
+
+        var first = await HistoryAsync(p, page: 1, pageSize: 2);
+        var last = await HistoryAsync(p, page: 3, pageSize: 2);
+        var beyond = await HistoryAsync(p, page: 9, pageSize: 2);
+
+        Assert.Equal(new[] { (5, 15), (4, 10) }, first!.Items.Select(i => (i.Delta, i.StockAfter)));
+        Assert.Equal(new[] { (1, 1) }, last!.Items.Select(i => (i.Delta, i.StockAfter)));
+        Assert.Equal((5, 5, 0), (first.Total, beyond!.Total, beyond.Items.Count));
+    }
+
+    [Fact]
+    public async Task El_stock_de_cada_fila_se_calcula_desde_el_stock_actual()
+    {
+        // Un cambio hecho por fuera de la API no deja movimiento. Las filas nuevas siguen cuadrando con el stock real; la
+        // diferencia aparece antes de ellas.
+        var p = await pg.NewProductAsync(stock: 10);
+        await AdjustAsync(p, 2);                                                   // 12
+        await using (var db = pg.NewContext())
+            await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE catalogo."Product" SET "Stock" = 20 WHERE "Id" = {p}""");
+        await AdjustAsync(p, -1);                                                  // 19
+
+        var h = await HistoryAsync(p);
+
+        Assert.Equal(new[] { 19, 20 }, h!.Items.Select(i => i.StockAfter));
+    }
+
+    [Fact]
+    public async Task Un_producto_sin_movimientos_tiene_el_historial_vacio_y_uno_inexistente_no_tiene()
+    {
+        var p = await pg.NewProductAsync(stock: 7);
+
+        var h = await HistoryAsync(p);
+
+        Assert.Equal((7, 0, 0), (h!.Stock, h.Total, h.Items.Count));
+        Assert.Null(await HistoryAsync(int.MaxValue));
     }
 }

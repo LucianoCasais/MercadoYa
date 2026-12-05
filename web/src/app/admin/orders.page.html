@@ -32,7 +32,7 @@
   <div class="card tw">
     <table>
       <thead>
-        <tr><th>Pedido</th><th>Comprador</th><th>Fecha</th><th class="num">Total</th><th>Estado</th><th>Acciones</th></tr>
+        <tr><th>Pedido</th><th>Comprador</th><th>Fecha</th><th>Entrega</th><th class="num">Total</th><th>Estado</th><th>Acciones</th></tr>
       </thead>
       <tbody>
         @for (o of result()!.items; track o.id) {
@@ -40,6 +40,7 @@
             <td><code>{{ shortId(o.id) }}</code></td>
             <td>{{ o.buyerName || '—' }}</td>
             <td class="muted">{{ o.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+            <td>{{ label(o.deliveryMethod) }}</td>
             <td class="num">{{ o.totalCents | money }}</td>
             <td><span class="tag" [class]="'tag t-' + o.status.toLowerCase()">{{ o.status }}</span></td>
             <td class="acts">
@@ -47,14 +48,30 @@
                 {{ openId() === o.id ? 'Ocultar' : 'Ver detalle' }}
               </button>
               @if (o.status === 'Confirmado') {
-                <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="change(o, 'Entregado')">Marcar entregado</button>
-                <button class="btn o sm danger" type="button" [disabled]="busyId() === o.id" (click)="change(o, 'Cancelado')">Cancelar</button>
+                <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="deliver(o)">Marcar entregado</button>
+                <button class="btn o sm danger" type="button" [disabled]="busyId() === o.id" (click)="askCancel(o)" [attr.aria-expanded]="cancelingId() === o.id">Cancelar</button>
               }
             </td>
           </tr>
+          @if (cancelingId() === o.id) {
+            <tr class="cancel-row">
+              <td colspan="7">
+                <form class="cancel-box" (ngSubmit)="confirmCancel(o)">
+                  <label [for]="'nota-' + o.id">Motivo de la cancelación (queda en el historial del pedido)</label>
+                  <textarea [id]="'nota-' + o.id" name="nota" rows="2" [maxlength]="noteMax" [(ngModel)]="cancelNote" required
+                    placeholder="Por ejemplo: el cliente pidió cancelar la compra"></textarea>
+                  <p class="muted hint">Se devuelve el cobro, se libera el stock reservado y no se puede deshacer. {{ noteLength }}/{{ noteMax }} (mínimo {{ noteMin }}).</p>
+                  <div class="acts">
+                    <button class="btn sm danger" type="submit" [disabled]="busyId() === o.id || !noteValid">Confirmar cancelación</button>
+                    <button class="btn o sm" type="button" [disabled]="busyId() === o.id" (click)="dismissCancel()">Volver</button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+          }
           @if (openId() === o.id) {
             <tr class="det">
-              <td colspan="6">
+              <td colspan="7">
                 @if (detailError()) {
                   <p class="err" role="alert">{{ detailError() }}</p>
                 } @else if (!detail()) {
@@ -80,6 +97,33 @@
                     </tbody>
                     <tfoot><tr><td colspan="3">Total</td><td class="num">{{ detail()!.totalCents | money }}</td></tr></tfoot>
                   </table>
+                  <h3 class="hist-title">Entrega y contacto</h3>
+                  <p class="meta">
+                    {{ label(detail()!.deliveryMethod) }}@if (detail()!.deliveryMethod === 'Envio' && detail()!.deliveryAddress) { : {{ detail()!.deliveryAddress }} }<br />
+                    Tel. {{ detail()!.contactPhone }} · {{ detail()!.contactEmail }}
+                  </p>
+                  <h3 class="hist-title">Historial de estados</h3>
+                  @if (historyError()) {
+                    <p class="err" role="alert">{{ historyError() }}</p>
+                  } @else if (!history()) {
+                    <p class="muted" aria-busy="true">Cargando historial…</p>
+                  } @else if (!history()!.length) {
+                    <p class="muted">Este pedido no tiene historial registrado.</p>
+                  } @else {
+                    <table class="items hist">
+                      <thead><tr><th>Fecha</th><th>Cambio</th><th>Motivo</th><th>Quién</th></tr></thead>
+                      <tbody>
+                        @for (h of history()!; track $index) {
+                          <tr>
+                            <td class="muted">{{ h.at | date: 'dd/MM/yyyy HH:mm:ss' }}</td>
+                            <td>{{ h.from ? h.from + ' → ' + h.to : 'Alta del pedido (' + h.to + ')' }}</td>
+                            <td>{{ whyText(h) }}</td>
+                            <td [attr.title]="h.actorId ? 'Usuario: ' + h.actorId : null">{{ actorText(h) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  }
                 }
               </td>
             </tr>

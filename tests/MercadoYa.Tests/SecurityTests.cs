@@ -153,8 +153,8 @@ public sealed class SecurityTests(PostgresFixture pg, ITestOutputHelper output) 
         var orderId = Guid.NewGuid();
         await using (var db = pg.NewContext())
             await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO pedidos."Order" ("Id","UserId","Status","TotalCents","IdempotencyKey")
-                VALUES ({orderId}, {duenio}, 'Pendiente', 1000, {Guid.NewGuid().ToString()})
+                INSERT INTO pedidos."Order" ("Id","UserId","Status","TotalCents","IdempotencyKey","DeliveryMethod","ContactPhone","ContactEmail")
+                VALUES ({orderId}, {duenio}, 'Pendiente', 1000, {Guid.NewGuid().ToString()}, 'Retiro', {OrderSamples.Phone}, {OrderSamples.Email})
                 """);
 
         var propio = await _api.Client(_api.RawToken("web", ["cliente"], sub: duenio)).GetAsync($"/api/v1/orders/{orderId}");

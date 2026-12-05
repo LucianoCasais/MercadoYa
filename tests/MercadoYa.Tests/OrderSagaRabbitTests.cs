@@ -50,6 +50,8 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
         public ConcurrentDictionary<Guid, int> Reserves { get; } = new();
         public ConcurrentDictionary<Guid, int> Releases { get; } = new();
         public volatile bool ReleaseFails;
+        /// La liberacion falla solo para estos pedidos (los demas se procesan normal).
+        public ConcurrentDictionary<Guid, byte> ReleaseFailsFor { get; } = new();
         public TaskCompletionSource? ReserveEntered;
         public Task? ReserveBlocker;
 
@@ -64,7 +66,7 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
         public Task ReleaseAsync(Guid orderId, CancellationToken ct)
         {
             Releases.AddOrUpdate(orderId, 1, (_, n) => n + 1);
-            if (ReleaseFails) throw new HttpRequestException("stock caido", null, System.Net.HttpStatusCode.ServiceUnavailable);
+            if (ReleaseFails || ReleaseFailsFor.ContainsKey(orderId)) throw new HttpRequestException("stock caido", null, System.Net.HttpStatusCode.ServiceUnavailable);
             return Task.CompletedTask;
         }
     }
@@ -74,10 +76,17 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
         public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct) => Task.FromResult(new PaymentResult(outcome));
     }
 
+    /// Cobro cuyo resultado depende del importe: deja que un pedido se apruebe y otro se rechace en la misma prueba.
+    private sealed class SelectivePayments(Func<long, PaymentOutcome> outcome) : IPaymentGateway
+    {
+        public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct) => Task.FromResult(new PaymentResult(outcome(amountCents)));
+    }
+
     /// Uno o mas workers reales (cada uno con su conexion y su consumidor) sobre los mismos dobles.
     private sealed class Workers(IReadOnlyList<IHost> hosts) : IAsyncDisposable
     {
-        public static async Task<Workers> StartAsync(RabbitMqOptions options, SagaStore store, Stock stock, IPaymentGateway payments, int count = 1)
+        public static async Task<Workers> StartAsync(RabbitMqOptions options, SagaStore store, Stock stock, IPaymentGateway payments, int count = 1,
+            TimeSpan? requeueDelay = null)
         {
             var hosts = new List<IHost>();
             for (var i = 0; i < count; i++)
@@ -90,7 +99,7 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
                 b.Services.AddSingleton<IPaymentRefunds, FakePaymentRefunds>();
                 b.Services.AddScoped<OrderSagaProcessor>();
                 b.Services.AddHostedService(sp => new OrderSagaWorker(sp.GetRequiredService<IServiceScopeFactory>(), options,
-                    sp.GetRequiredService<ILogger<OrderSagaWorker>>(), requeueDelay: TimeSpan.FromMilliseconds(100)));
+                    sp.GetRequiredService<ILogger<OrderSagaWorker>>(), requeueDelay: requeueDelay ?? TimeSpan.FromMilliseconds(100)));
                 var host = b.Build();
                 await host.StartAsync();
                 hosts.Add(host);
@@ -176,6 +185,29 @@ public sealed class OrderSagaRabbitTests(RabbitFixture rabbit)
         Assert.True(stock.Releases[order.Id] >= 5);   // x-delivery-limit = 5
         Assert.Equal(1, stock.Reserves[order.Id]);    // las reentregas no reservan de nuevo un pedido ya rechazado
         Assert.Equal(0u, (await rabbit.StatsAsync(RabbitTopology.Queue)).Ready);
+    }
+
+    [Fact]
+    public async Task Un_mensaje_que_espera_para_volver_a_la_cola_no_frena_a_los_demas_pedidos()
+    {
+        await rabbit.ResetAsync();
+        var store = new SagaStore();
+        var stock = new Stock();
+        var slow = store.NewOrder(unitPriceCents: 100000);   // se rechaza y su compensacion falla: el mensaje espera para volver a la cola
+        var fast = store.NewOrder(unitPriceCents: 480000);   // se confirma
+        stock.ReleaseFailsFor[slow.Id] = 1;
+        var payments = new SelectivePayments(amount => amount == slow.TotalCents ? PaymentOutcome.Rejected : PaymentOutcome.Approved);
+        await PublishAsync(slow);   // el que espera llega primero
+        await PublishAsync(fast);
+
+        // Una sola replica y una pausa de 20 s. Con la pausa dentro del handler y prefetch 1, el segundo pedido esperaria esos 20 s
+        // detras del primero (con Payments caido, ~50 s por cada pedido cuya devolucion falla).
+        await using var workers = await Workers.StartAsync(rabbit.Options, store, stock, payments, requeueDelay: TimeSpan.FromSeconds(20));
+
+        Assert.True(await UntilAsync(() => Task.FromResult(fast.Status == OrderStatus.Confirmado), TimeSpan.FromSeconds(10)));
+        Assert.Equal(OrderStatus.Rechazado, slow.Status);   // el primero ya quedo rechazado; solo su compensacion esta esperando
+        Assert.True(stock.Releases[slow.Id] >= 1);
+        Assert.Equal(0u, (await rabbit.StatsAsync(RabbitTopology.DeadQueue)).Ready);
     }
 
     [Fact]

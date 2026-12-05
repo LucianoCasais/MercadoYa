@@ -76,6 +76,23 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
     }
 
     [Fact]
+    public async Task El_catalogo_no_filtra_por_categoria_y_un_categoryId_se_ignora()
+    {
+        // El acta deja fuera los filtros por categoria del catalogo: el parametro ya no existe y la API lo ignora como cualquier
+        // parametro desconocido. Con el filtro viejo, pedir otra categoria (sin estos productos) devolvia 0.
+        await CreateAsync("Prod A");
+        await CreateAsync("Prod B");
+        await using var conn = new Npgsql.NpgsqlConnection(pg.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new Npgsql.NpgsqlCommand($"""INSERT INTO catalogo."Category" ("Name") VALUES ('Otra {_tag}') RETURNING "Id" """, conn);
+        var otherCategory = (int)(await cmd.ExecuteScalarAsync())!;
+
+        var r = await Public.GetFromJsonAsync<PagedResult<ProductDto>>($"/api/v1/products?search={_tag}&categoryId={otherCategory}");
+
+        Assert.Equal(2, r!.Total);
+    }
+
+    [Fact]
     public async Task El_listado_pagina_y_ordena_por_nombre()
     {
         foreach (var n in new[] { "C", "A", "E", "B", "D" }) await CreateAsync($"Prod {n}");
@@ -124,6 +141,19 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
         Assert.Equal(HttpStatusCode.Created, r.StatusCode);
         Assert.Equal($"/api/v1/admin/products/{created!.Id}", r.Headers.Location!.ToString());
         Assert.Contains((4, "Inicial", (Guid?)null), await pg.MovementsOfAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task El_stock_inicial_del_alta_queda_a_nombre_del_admin_del_token()
+    {
+        var admin = _api.Client(_api.RawToken("web", ["admin"], sub: "sub-alta"));
+
+        var r = await admin.PostAsJsonAsync("/api/v1/admin/products",
+            new { name = $"Alta firmada {_tag}", description = "", priceCents = 5000, categoryId = await CategoryIdAsync(), imageUrl = (string?)null, initialStock = 4 });
+        var created = await r.Content.ReadFromJsonAsync<AdminProductDto>();
+
+        // El token de prueba no trae nombre: queda "Admin". El usuario (sub) es el que identifica al admin.
+        Assert.Equal(("Inicial", "Admin", (string?)"sub-alta", "Admin"), Assert.Single(await pg.ActorsOfAsync(created!.Id)));
     }
 
     [Fact]

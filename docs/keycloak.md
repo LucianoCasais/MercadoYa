@@ -57,10 +57,21 @@ En la web:
 
 ### 4.2 Worker (client `orders-worker`)
 
-`ServiceTokenProvider` hace `POST /realms/mercadoya/protocol/openid-connect/token` con `grant_type=client_credentials`, el client id y el secreto. El token trae `azp = orders-worker` y lo guarda en memoria hasta 30 s antes de que venza. Lo usa para:
+`ServiceTokenProvider` hace `POST /realms/mercadoya/protocol/openid-connect/token` con `grant_type=client_credentials`, el client id y el secreto. El token trae `azp = orders-worker` y lo guarda en memoria hasta 30 s antes de que venza. Lo usan el worker y la api para:
 
 - `POST /internal/v1/stock/reservations`, `.../confirm` y `.../release` de la api;
-- `Payments.ChargeOrder` por gRPC (ver [`grpc-pagos.md`](./grpc-pagos.md)).
+- `Payments.ChargeOrder` y `Payments.RefundOrder` por gRPC (ver [`grpc-pagos.md`](./grpc-pagos.md)). La api devuelve el cobro y libera el stock cuando el admin cancela un pedido.
+
+**Configuración.** `Keycloak:ClientSecret` es obligatorio: el código no trae un valor por defecto y, si falta, la api y el worker no arrancan (`Falta Keycloak:ClientSecret…`). Lo mismo si no hay `Keycloak:TokenUrl` ni `Keycloak:Authority`. En Docker el secreto llega por `Keycloak__ClientSecret` (desde `ORDERS_WORKER_SECRET` del `.env`); con `dotnet run`, desde el perfil de `Properties/launchSettings.json` de cada proyecto.
+
+**Reintentos.** Cada pedido de token se corta a los 3 s. Si falla por algo pasajero, se repite hasta 3 veces en total, con esperas de 200 y 500 ms:
+
+- sin respuesta (red, conexión rechazada o timeout);
+- 5xx, 408 o 429;
+- una falla interna de Keycloak al autenticar el client: `400 unauthorized_client` con la descripción "Unexpected error when authenticating client". Así responde cuando usa una conexión ya cerrada a PostgreSQL (29/11; reproducido el 04/12, ver hallazgo 2 de [`componentes-spof-cap.md`](./componentes-spof-cap.md)). El código es el mismo que el de un client mal configurado: lo distingue la descripción;
+- otro 400 sin uno de los errores OAuth que dependen del client.
+
+Un error de configuración (secreto incorrecto: 401 `unauthorized_client`; `invalid_client`, client o realm inexistente…) no se reintenta, y el log dice qué revisar. Si se agotan los intentos, el error sale como 503 y en el worker lo reintenta Polly.
 
 ### 4.3 Validación en la api y en payments (`AddKeycloakAuth`, `MercadoYa.Shared`)
 
@@ -94,7 +105,7 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | Entrar a la consola | <http://localhost:8081> → `admin` / `admin_dev` → realm **mercadoya** (selector arriba a la izquierda) |
 | Crear otro administrador | Users → *Create user* (email como usuario) → Credentials → *Set password* (sin "Temporary") → Role mapping → *Assign role* → `admin` |
 | Ver un token por dentro | Pegarlo en <https://jwt.io> o decodificar la parte del medio (base64). Claims útiles: `sub`, `azp`, `aud`, `realm_access.roles`, `preferred_username`, `email`, `exp` |
-| Cambiar el secreto del worker | Cambiarlo en `infra/keycloak/mercadoya-realm.json` (client `orders-worker`) **y** en `ORDERS_WORKER_SECRET` del `.env` (lo leen la api y el worker). En Postman, actualizar también la variable `workerSecret` del entorno. Después: `docker compose down -v && docker compose up -d --build`, porque el realm solo se importa con la base vacía |
+| Cambiar el secreto del worker | Cambiarlo en `infra/keycloak/mercadoya-realm.json` (client `orders-worker`) **y** en `ORDERS_WORKER_SECRET` del `.env` (lo leen la api y el worker; con `dotnet run`, en sus `Properties/launchSettings.json`). En Postman, actualizar también la variable `workerSecret` del entorno. Después: `docker compose down -v && docker compose up -d --build`, porque el realm solo se importa con la base vacía |
 | Cambiar la configuración del realm | Editar `mercadoya-realm.json` y reiniciar desde cero (igual que arriba). Lo que se cambie en la consola se guarda en la base y se pierde con `down -v` |
 | Correr la web en otro puerto | Agregar el origen a `redirectUris`, `webOrigins` y `post.logout.redirect.uris` del client `web` |
 
@@ -105,7 +116,8 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | Todo responde 401 al correr la api con `dotnet run` | La api arrancó antes de que Keycloak estuviera listo y no pudo descargar las claves. En Docker no pasa: la api espera a que Keycloak esté *healthy* | Esperar a que `docker compose ps` muestre `keycloak` *healthy* (es el servicio que más tarda) y reiniciar la api |
 | `401` con un token que parece bueno | Token vencido (duran 5 minutos) o pedido a otro realm o client sin el audience `mercadoya-api` | Pedir uno nuevo al realm `mercadoya` con el client `web` (usuarios) u `orders-worker` (servicio) |
 | "Invalid parameter: redirect_uri" en el login | La web corre en un puerto que el client `web` no tiene registrado | Ver "Correr la web en otro puerto" |
-| El worker no puede reservar ni cobrar y los pedidos terminan `StockNoDisponible` o `PagoNoDisponible` | Keycloak caído o secreto del worker distinto del del realm | Revisar `docker compose logs worker` y que `ORDERS_WORKER_SECRET` coincida con el realm |
+| El worker no puede reservar ni cobrar y los pedidos terminan `StockNoDisponible` o `PagoNoDisponible` | Keycloak caído o secreto del worker distinto del del realm | Revisar `docker compose logs worker`. "Keycloak rechazo el token de servicio… 401 unauthorized_client" es el secreto: que `ORDERS_WORKER_SECRET` coincida con el realm. "Keycloak no entrego el token… en 3 intentos" es Keycloak caído o sin acceso a su base |
+| La api o el worker no arrancan: `Falta Keycloak:ClientSecret` | Les falta el secreto: el código no trae uno por defecto | En Docker, revisar `Keycloak__ClientSecret` en `docker-compose.yml`. Con `dotnet run`, no usar `--no-launch-profile` (el perfil de `launchSettings.json` trae el secreto) o pasar la variable `Keycloak__ClientSecret` |
 | Cambios del realm que no se aplican | El realm solo se importa la primera vez (con el volumen vacío) | `docker compose down -v && docker compose up -d --build` |
 | El login sale en inglés | La base de Keycloak se creó antes del 30/11, cuando el realm no tenía el idioma configurado | `docker compose down -v && docker compose up -d --build`. Para no borrar los datos: consola → realm **mercadoya** → *Realm settings* → *Localization* → activar *Internationalization*, dejar solo `es` y elegirlo como idioma por defecto |
 

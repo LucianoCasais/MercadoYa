@@ -31,6 +31,17 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
             await using var db = pg.NewContext();
             await new StockService(db).ReleaseAsync(orderId, "Liberacion", ct);
         }
+
+        public async Task<StockConfirmOutcome> ConfirmAsync(Guid orderId, CancellationToken ct)
+        {
+            await using var db = pg.NewContext();
+            return await new StockService(db).ConfirmAsync(orderId, ct) switch   // lo mismo que responde el endpoint interno
+            {
+                ConfirmResult.NotReserved => StockConfirmOutcome.NotReserved,
+                ConfirmResult.Released => StockConfirmOutcome.Released,
+                _ => StockConfirmOutcome.Confirmed,
+            };
+        }
     }
 
     private sealed class FixedPayments(PaymentOutcome outcome) : IPaymentGateway
@@ -47,7 +58,7 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
 
     private async Task<Order> NewPendingOrderAsync(int productId, int quantity = 1)
     {
-        var order = new Order { UserId = "u-ultimo-stock", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 100000L * quantity };
+        var order = new Order { UserId = "u-ultimo-stock", IdempotencyKey = Guid.NewGuid().ToString("N"), TotalCents = 100000L * quantity }.WithContact();
         order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = productId, ProductName = "Producto de prueba", UnitPriceCents = 100000, Quantity = quantity });
         await using var db = NewPedidosDb();
         Assert.True(await new EfOrderRepository(db).TryAddAsync(order, Ct));
@@ -110,6 +121,23 @@ public sealed class LastStockSagaTests(PostgresFixture pg)
         Assert.Equal(5, states.Count(o => o.Status == OrderStatus.Confirmado));
         Assert.Equal(15, states.Count(o => o.Status == OrderStatus.Rechazado && o.Reason == RejectionReason.SinStock));
         Assert.Equal(0, await pg.StockOfAsync(product));
+    }
+
+    [Fact]
+    public async Task Un_pedido_confirmado_deja_su_reserva_Confirmada_y_el_stock_vendido_y_un_mensaje_duplicado_no_cambia_nada()
+    {
+        var product = await pg.NewProductAsync(stock: 3);
+        var order = await NewPendingOrderAsync(product, quantity: 2);
+
+        Assert.Equal(MessageDisposition.Ack, await ProcessAsync(order));
+
+        Assert.Equal(OrderStatus.Confirmado, (await ReadAsync(order.Id)).Status);
+        Assert.Equal("Confirmada", Assert.Single(await pg.ReservationsOfAsync(order.Id)).Status);   // venta concretada, no reserva en curso
+        Assert.Equal(1, await pg.StockOfAsync(product));
+
+        Assert.Equal(MessageDisposition.Ack, await ProcessAsync(order));   // reentrega del mismo mensaje
+        Assert.Equal("Confirmada", Assert.Single(await pg.ReservationsOfAsync(order.Id)).Status);
+        Assert.Equal(1, await pg.StockOfAsync(product));
     }
 
     [Fact]

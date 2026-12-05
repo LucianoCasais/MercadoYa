@@ -1,6 +1,6 @@
 """Checklist E2E de MercadoYa contra el sistema levantado con `docker compose up -d --build`.
 
-Recorre los 15 puntos de docs/verificacion.md (31 comprobaciones) por la API y la base, iniciando sesion igual que la web
+Recorre los 15 puntos de docs/verificacion.md (36 comprobaciones) por la API y la base, iniciando sesion igual que la web
 (Authorization Code + PKCE con redirect a http://localhost:3000). Solo usa la biblioteca estandar de Python 3.
 
     python tests/e2e/checklist_e2e.py
@@ -17,6 +17,8 @@ API, WEB = "http://localhost:5001", "http://localhost:3000"
 KC = "http://localhost:8081/realms/mercadoya/protocol/openid-connect"
 USERS = {"cliente": ("cliente@mercadoya.local", "Cliente123!"), "admin": ("admin@mercadoya.local", "Admin123!")}
 RESULTS = []
+# Datos de entrega y contacto: son obligatorios en todo pedido.
+ENTREGA = {"deliveryMethod": "Retiro", "contactPhone": "11 5555-1234", "contactEmail": "cliente@mercadoya.local"}
 
 
 def check(n, desc, ok, detail=""):
@@ -86,7 +88,7 @@ def stock(pid):
 def buy(items, cid=None):
     h = {"Idempotency-Key": uuid.uuid4().hex}
     if cid: h["X-Correlation-Id"] = cid
-    return call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": p, "quantity": q} for p, q in items]}, h)
+    return call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": p, "quantity": q} for p, q in items], **ENTREGA}, h)
 
 
 def wait_final(order_id, timeout=45):
@@ -157,6 +159,11 @@ check("3b", "Compra normal: 202 Pendiente y despues Confirmado", s == 202 and o[
 check("3c", "La respuesta devuelve el X-Correlation-Id enviado", h.get("X-Correlation-Id") == cid, h.get("X-Correlation-Id"))
 check("3d", "El stock baja 1", stock(P_NORMAL) == before - 1, f"{before} -> {stock(P_NORMAL)}")
 order_ok = o["id"]
+check("3e", "El pedido guarda la forma de entrega y el contacto indicados", final.get("deliveryMethod") == "Retiro" and final.get("contactPhone") == ENTREGA["contactPhone"]
+      and final.get("contactEmail") == ENTREGA["contactEmail"] and final.get("deliveryAddress") is None, f"{final.get('deliveryMethod')} / {final.get('contactPhone')} / {final.get('contactEmail')}")
+stock_before = stock(P_NORMAL)
+sin_entrega = call("POST", "/api/v1/orders", "cliente", {"items": [{"productId": P_NORMAL, "quantity": 1}]}, {"Idempotency-Key": uuid.uuid4().hex})
+check("3f", "Comprar sin datos de entrega se rechaza (400) y no mueve el stock", sin_entrega[0] == 400 and stock(P_NORMAL) == stock_before, f"{sin_entrega[0]}; {(sin_entrega[1] or {}).get('detail') if isinstance(sin_entrega[1], dict) else ''}")
 
 # ---------------------------------------------------------------- 4. cliente en /admin
 codes = [call("GET", p, "cliente")[0] for p in ("/api/v1/admin/products", "/api/v1/admin/orders")]
@@ -176,6 +183,11 @@ by_id = {x["id"]: x for x in orders["items"]}
 check("6", "El admin ve los pedidos con su estado", by_id.get(order_ok, {}).get("status") == "Confirmado" and by_id.get(order_rejected, {}).get("status") == "Rechazado",
       f"{len(orders['items'])} pedidos; {by_id.get(order_ok, {}).get('status')} / {by_id.get(order_rejected, {}).get('status')}")
 
+_, det_ok, _, _ = call("GET", f"/api/v1/admin/orders/{order_ok}", "admin")
+check("6b", "El admin ve en el pedido la forma de entrega, el telefono y el email (y el listado, la forma de entrega)",
+      det_ok.get("contactEmail") == ENTREGA["contactEmail"] and det_ok.get("contactPhone") == ENTREGA["contactPhone"] and by_id.get(order_ok, {}).get("deliveryMethod") == "Retiro",
+      f"{det_ok.get('deliveryMethod')} / {det_ok.get('contactPhone')} / {det_ok.get('contactEmail')}")
+
 # ---------------------------------------------------------------- 7. ABM
 p = create_product("Alta checklist", 250000, 3)
 check("7a", "Alta: el catalogo publico la muestra", call("GET", f"/api/v1/products/{p['id']}")[0] == 200, p["name"])
@@ -194,17 +206,29 @@ count_sql = f'SELECT count(*) FROM catalogo."StockMovement" WHERE "ProductId"={P
 movs_before = int(psql(count_sql))
 s, adj, _, _ = call("PATCH", f"/api/v1/admin/products/{P_NORMAL}/stock", "admin", {"delta": 5})
 movs_after = int(psql(count_sql))
-check("8", "Ajuste de stock +5: cambia el stock y queda un movimiento 'Ajuste'", s == 200 and adj["stock"] == before + 5 and movs_after == movs_before + 1, f"{before} -> {adj['stock']}, movimientos {movs_before} -> {movs_after}")
+# El historial muestra el ajuste primero, firmado por el admin (con su usuario de Keycloak) y con el stock que quedo.
+hs, hist, _, _ = call("GET", f"/api/v1/admin/products/{P_NORMAL}/stock/history?pageSize=1", "admin")
+last = ((hist or {}).get("items") or [{}])[0] if hs == 200 else {}
+signed = (last.get("reason"), last.get("delta"), last.get("stockAfter"), last.get("actorType")) == ("Ajuste", 5, adj.get("stock"), "Admin") and bool(last.get("actorId"))
+check("8", "Ajuste de stock +5: cambia el stock, queda un movimiento 'Ajuste' y el historial lo muestra firmado por el admin", s == 200 and adj["stock"] == before + 5 and movs_after == movs_before + 1 and signed, f"{before} -> {adj['stock']}, movimientos {movs_before} -> {movs_after}, historial: {last.get('reason')} {last.get('delta')} por {last.get('actorName')} ({last.get('actorType')})" if last else f"historial {hs}")
 
 # ---------------------------------------------------------------- 9. entregar y cancelar
 o1 = wait_final(buy([(P_NORMAL, 1)])[1]["id"]); o2 = wait_final(buy([(P_NORMAL, 2)])[1]["id"])
 s1, r1, _, _ = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Entregado"})
 before = stock(P_NORMAL)
-s2, r2, _, _ = call("PATCH", f"/api/v1/admin/orders/{o2['id']}/status", "admin", {"status": "Cancelado"})
+MOTIVO = "El cliente pidio cancelar la compra"
+s2, r2, _, _ = call("PATCH", f"/api/v1/admin/orders/{o2['id']}/status", "admin", {"status": "Cancelado", "note": MOTIVO})
 check("9a", "Pedido Confirmado -> Entregado", s1 == 200 and r1["status"] == "Entregado", f"{o1['status']} -> {r1.get('status')}")
 check("9b", "Pedido Confirmado -> Cancelado libera el stock", s2 == 200 and r2["status"] == "Cancelado" and stock(P_NORMAL) == before + 2, f"stock {before} -> {stock(P_NORMAL)}")
-s3 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado"})[0]
+s3 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado", "note": MOTIVO})[0]
 check("9c", "Un pedido Entregado ya no se puede cancelar (409)", s3 == 409, str(s3))
+s4 = call("PATCH", f"/api/v1/admin/orders/{o1['id']}/status", "admin", {"status": "Cancelado"})[0]
+check("9d", "Cancelar sin indicar el motivo se rechaza (400)", s4 == 400, str(s4))
+hs2, h2, _, _ = call("GET", f"/api/v1/admin/orders/{o2['id']}/history", "admin")
+mine = (h2 or [{}])[-1] if hs2 == 200 and h2 else {}
+check("9e", "El historial del pedido cancelado dice quien lo cancelo (con su id de Keycloak) y el motivo",
+      (mine.get("from"), mine.get("to"), mine.get("actorType"), mine.get("note")) == ("Confirmado", "Cancelado", "Admin", MOTIVO) and bool(mine.get("actorId")),
+      f"{mine.get('from')} -> {mine.get('to')} por {mine.get('actorName')} ({mine.get('actorType')}): {mine.get('note')}" if mine else f"historial {hs2}")
 
 # ---------------------------------------------------------------- 10. doble compra del ultimo stock
 last = create_product("Ultima unidad checklist", 150000, 1)

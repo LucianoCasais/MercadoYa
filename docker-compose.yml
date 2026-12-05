@@ -1,11 +1,15 @@
 # Todo el sistema con un solo comando: `docker compose up -d --build`
 #   (postgres, keycloak, rabbitmq + api, payments, 2 réplicas del worker y web en http://localhost:3000)
 # Solo la infraestructura, para correr api/worker/payments con `dotnet run`: `docker compose up -d postgres keycloak rabbitmq`
+# Todos los servicios tienen `restart: unless-stopped`: si un contenedor se cae, o si Docker (Desktop) se reinicia, vuelve solo.
+# Un `docker compose stop` manual sí lo deja detenido hasta el próximo `start`/`up`, que es lo que usan las pruebas de falla.
+
 name: mercadoya
 
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: mercadoya
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mercadoya_dev}
@@ -22,6 +26,7 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
     command: start-dev --import-realm
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -49,13 +54,33 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: mercadoya
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-mercadoya_dev}
+    # La contraseña del usuario `mercadoya` sale SOLO de RABBITMQ_PASSWORD. RabbitMQ no crea el usuario por defecto cuando importa
+    # definiciones al arrancar (load_definitions), así que el usuario vive en definitions.json, que acá es una PLANTILLA: al arrancar se
+    # reemplaza @@RABBITMQ_PASSWORD@@ y se escribe /etc/rabbitmq/definitions.json, el archivo que lee rabbitmq.conf. Antes la contraseña
+    # estaba escrita en el archivo y RABBITMQ_PASSWORD no tenía efecto (docs/revision-secretos.md, H1). Si la contraseña es vacía o tiene
+    # caracteres fuera de los permitidos, el contenedor se detiene con un mensaje en vez de generar un JSON roto.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        case "$$RABBITMQ_DEFAULT_PASS" in
+          ""|*[!A-Za-z0-9._~+=@%-]*)
+            echo "RABBITMQ_PASSWORD esta vacia o tiene caracteres no permitidos (solo letras, numeros y . _ ~ + = @ % -)" >&2
+            exit 1;;
+        esac
+        sed "s|@@RABBITMQ_PASSWORD@@|$$RABBITMQ_DEFAULT_PASS|" /etc/rabbitmq/definitions.template.json > /etc/rabbitmq/definitions.json
+        chown rabbitmq:rabbitmq /etc/rabbitmq/definitions.json
+        chmod 600 /etc/rabbitmq/definitions.json
+        exec docker-entrypoint.sh rabbitmq-server
     ports: ["5672:5672", "15672:15672"]
     volumes:
       - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-      - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.template.json:ro
       - rabbitdata:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
@@ -65,6 +90,7 @@ services:
 
   api:
     build: { context: ., dockerfile: Dockerfile.dotnet, args: { PROJECT: MercadoYa.Api } }
+    restart: unless-stopped
     environment: &dotnet-env
       Logging__Json: "true"   # Serilog: una linea JSON por evento (filtrable por CorrelationId). El worker lo hereda de aca
       ConnectionStrings__Mercadoya: Host=postgres;Database=mercadoya;Username=mercadoya;Password=${POSTGRES_PASSWORD:-mercadoya_dev}
@@ -99,6 +125,7 @@ services:
 
   worker:
     build: { context: ., dockerfile: Dockerfile.dotnet, args: { PROJECT: MercadoYa.Worker } }
+    restart: unless-stopped
     environment:
       <<: *dotnet-env
       ConnectionStrings__Pedidos: Host=postgres;Database=mercadoya;Username=mercadoya;Password=${POSTGRES_PASSWORD:-mercadoya_dev}
@@ -118,12 +145,13 @@ services:
       # El worker arranca cuando la API y Payments estan LISTOS (healthcheck), no apenas arranca su contenedor.
       api: { condition: service_healthy }
       payments: { condition: service_healthy }
-    # 2 replicas = consumidores competidores sobre la misma cola orders (prefetch 1: RabbitMQ reparte los pedidos entre ambas).
+    # 2 replicas = consumidores competidores sobre la misma cola orders (prefetch 10, un mensaje a la vez por réplica: RabbitMQ reparte los pedidos entre ambas).
     # Se puede cambiar al vuelo: docker compose up -d --scale worker=3
     deploy: { replicas: 2 }
 
   payments:
     build: { context: ., dockerfile: Dockerfile.dotnet, args: { PROJECT: MercadoYa.Payments } }
+    restart: unless-stopped
     # Solo lo que usa: su base y la validacion del token. No recibe secretos de otros servicios (minimo privilegio).
     environment:
       ConnectionStrings__Payments: Host=postgres;Database=payments;Username=mercadoya;Password=${POSTGRES_PASSWORD:-mercadoya_dev}
@@ -147,6 +175,7 @@ services:
 
   web:
     build: ./web           # Angular (build de produccion) + nginx; ver web/Dockerfile
+    restart: unless-stopped
     ports: ["3000:80"]
     depends_on: [api]
 

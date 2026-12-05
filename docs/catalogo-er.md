@@ -17,9 +17,9 @@
 
 | Tabla | Módulo dueño | Qué guarda |
 |---|---|---|
-| `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` |
+| `Category` | Catálogo | Árbol de categorías (raíz › subcategoría › hoja) con `ParentId` y su nivel (`Level` 1 a 3) |
 | `Product` | Catálogo | Productos a la venta: precio en centavos, stock actual y baja lógica |
-| `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría |
+| `StockMovement` | Inventario | Historial de cada cambio de stock, para auditoría: cantidad, motivo, pedido y quién lo hizo (`ActorType`, `ActorId`, `ActorName`) |
 | `StockReservation` | Inventario | Stock descontado para un pedido. `Status`: `Reservada` (pedido en curso), `Confirmada` (cobro aprobado: stock vendido) o `Liberada` (el stock volvió) |
 
 Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `DbContext` (`CatalogoDbContext` e `InventarioDbContext`). Pedidos nunca consulta estas tablas: pide el stock por la API interna (`/internal/v1/stock/**`) y guarda en sus líneas el nombre y el precio congelados.
@@ -28,8 +28,10 @@ Catálogo e Inventario comparten el esquema `catalogo`, pero cada uno tiene su `
 
 | Decisión | Por qué |
 |---|---|
-| Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. `GET /api/v1/products?categoryId=` incluye todos los descendientes (`CategoryTree.DescendantIds`). La web no filtra por categoría porque el acta lo deja fuera; la API conserva el parámetro |
-| `UNIQUE (COALESCE(ParentId, 0), Name)` | Evita dos categorías hermanas con el mismo nombre. El `COALESCE` es necesario para las raíces: en un `UNIQUE` común, dos `NULL` no chocan y se podrían repetir |
+| Árbol con `ParentId` (lista de adyacencia) | Es lo más simple para un árbol de 3 niveles. `GET /api/v1/categories` devuelve la lista plana y el cliente arma el árbol. El catálogo no filtra por categoría: el acta lo deja fuera, así que la API tampoco lo ofrece (`?categoryId=` se quitó el 04/12 y hoy se ignora como cualquier parámetro desconocido). El árbol sirve para clasificar cada producto al darlo de alta en el panel |
+| `UNIQUE NULLS NOT DISTINCT (ParentId, Name)` | Evita dos categorías hermanas con el mismo nombre, también entre raíces: en un `UNIQUE` común dos `NULL` no chocan y se podrían repetir dos raíces iguales. `NULLS NOT DISTINCT` (PostgreSQL 15+) los trata como iguales |
+| Nivel de cada categoría (`Level`, `ParentLevel`) | La clave foránea compuesta `(ParentId, ParentLevel) → (Id, Level)` y el `CHECK Level = ParentLevel + 1` obligan a que cada categoría esté exactamente un nivel debajo de su padre. Así **no puede haber ciclos** (A → B → A, ni una categoría madre de sí misma) ni más de 3 niveles (`CHECK Level BETWEEN 1 AND 3`), sin triggers. `MATCH FULL`: o tiene padre y nivel del padre, o ninguno de los dos |
+| Validaciones también en la base | Lo mismo que valida la API (`ProductRules`) lo garantiza la base ante un script u otro servicio: nombre de producto y de categoría con al menos un carácter visible (`CHECK Name ~ '\S'`), descripción de hasta 2000 caracteres (`varchar(2000)`) e imagen `http(s)://…` o `/img/productos/<nombre>.<svg\|png\|jpg\|jpeg\|webp>` (`CHECK` con la misma expresión regular). La API rechaza antes con 400 y un mensaje por campo; la base es la última barrera |
 | Importes en centavos (`bigint`) | Sin errores de redondeo: $ 4.800,00 se guarda como 480000 |
 | `CHECK (Stock >= 0)` | La base nunca acepta stock negativo, aunque falle la lógica de la API. Respalda la reserva atómica |
 | Baja lógica (`Active = false`) | El producto deja de verse en la tienda (el detalle da 404), pero los pedidos que lo incluyen siguen intactos y se puede reactivar |
@@ -44,7 +46,7 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 |---|---|---|---|
 | Alta de producto | Admin (`POST /api/v1/admin/products`) | `INSERT` del producto y del movimiento en la misma transacción (sin movimiento si el stock inicial es 0) | `Inicial` (+stock) |
 | Reserva | Worker (`POST /internal/v1/stock/reservations`) | Por cada producto, en orden fijo de id para evitar deadlocks: `UPDATE Product SET Stock = Stock - n WHERE Id = … AND Active AND Stock >= n`. Si algún producto no alcanza, se deshace todo. Si alcanza, inserta una `StockReservation` (`Reservada`) por producto | `Venta` (−n) |
-| Confirmación | Worker, cuando se aprueba el cobro (`POST /internal/v1/stock/reservations/{orderId}/confirm`; falta conectarla en la SAGA) | Una sola sentencia pasa las reservas de `Reservada` a `Confirmada`. No cambia el stock (ya se descontó al reservar). 404 si el pedido no tiene reserva; 409 si ya se liberó | — |
+| Confirmación | Worker, cuando se aprueba el cobro y el pedido ya quedó Confirmado (`POST /internal/v1/stock/reservations/{orderId}/confirm`; la SAGA la llama después de confirmar el pedido y, si falla, la repite en la reentrega del mensaje) | Una sola sentencia pasa las reservas de `Reservada` a `Confirmada`. No cambia el stock (ya se descontó al reservar). 404 si el pedido no tiene reserva; 409 si ya se liberó | — |
 | Liberación | Worker al compensar, o admin al cancelar | Una sola sentencia pasa las reservas a `Liberada`, devuelve el stock solo de esas filas y registra los movimientos. La compensación (`Liberacion`) solo devuelve reservas `Reservada`: nunca deshace una venta confirmada. La cancelación del admin (`Cancelacion`) devuelve también las `Confirmada` | `Liberacion` (+n) si la compensa el worker; `Cancelacion` (+n) si cancela el admin |
 | Ajuste | Admin (`PATCH /api/v1/admin/products/{id}/stock`) | `UPDATE … SET Stock = Stock + delta WHERE … AND Stock + delta >= 0`, más el movimiento, en la misma transacción. Si quedaría negativo: 409 | `Ajuste` (±delta) |
 | Baja / reactivación | Admin | Solo cambia `Active`: el stock no se toca | — |
@@ -57,24 +59,53 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 - **Caché:** cada cambio de stock confirmado invalida la caché del catálogo (`ICatalogChangeNotifier`), así la tienda no muestra stock viejo. La caché vence igual a los 60 s, como red de seguridad.
 - **`Cancelacion`:** el endpoint interno de liberación acepta el parámetro opcional `reason` (`Liberacion`, por defecto, o `Cancelacion`; cualquier otro valor da 400). El admin cancela con `Cancelacion` y la compensación de la SAGA usa `Liberacion`, así que el historial distingue un rechazo de una cancelación. Los movimientos anteriores a esta corrección quedaron con `Liberacion`.
 
+### 4.1 Historial de stock: quién hizo cada movimiento
+
+Cada `StockMovement` guarda quién lo hizo:
+
+| Movimiento | `ActorType` | `ActorId` | `ActorName` |
+|---|---|---|---|
+| `Inicial` del alta de un producto y `Ajuste` | `Admin` | Su usuario de Keycloak (claim `sub`, que no cambia aunque cambie el nombre) | Su nombre, del token (`name`, o nombre y apellido, o el usuario) |
+| `Venta`, `Liberacion` y `Cancelacion` | `Sistema` | — | `Procesamiento de pedidos` |
+| `Inicial` del seed | `Sistema` | — | `Datos de prueba (seed)` |
+
+- **Los movimientos de un pedido los firma el sistema** porque llegan por los endpoints internos, con el token del worker, aunque la cancelación la haya pedido un admin. Llevan el `OrderId`, y quién canceló el pedido queda en su historial de estados (`pedidos."OrderStatusHistory"`).
+- **La base lo garantiza:** `ActorId` existe si y solo si el actor es un admin, y un `Ajuste` solo lo puede hacer un admin (`CHECK`).
+- **Endpoint:** `GET /api/v1/admin/products/{id}/stock/history?page=&pageSize=` (rol admin). Devuelve el producto, su stock actual y los movimientos del más nuevo al más viejo, con el **stock que quedó después** de cada uno. Ese stock se calcula hacia atrás desde el stock actual, así las filas más nuevas siempre coinciden con el stock real aunque alguien lo haya cambiado por fuera de la API.
+- **Panel:** botón **Historial** en Admin · Productos (y "Ver historial" al editar un producto), en `/admin/productos/{id}/historial`.
+
 ## 5. Índices
 
-| Índice | Para qué |
-|---|---|
-| `ix_product_name_lower` (`lower(Name)`) | Se creó para buscar por nombre sin distinguir mayúsculas. Hoy no lo usa ninguna consulta (ver el párrafo de abajo) |
-| `ix_product_category` (`CategoryId WHERE Active`) | Índice parcial: solo productos activos, que son los que lista la tienda por categoría |
-| `ix_stockmovement_product` (`ProductId, CreatedAt DESC`) | Historial de un producto, del más nuevo al más viejo |
-| `ix_category_parent` (`ParentId`) | Hijas de una categoría |
-| `ux_category_parent_name` | La unicidad de la sección 3 |
+Cada índice existe porque lo usa una consulta real. PostgreSQL **no** indexa solo las claves foráneas, así que también se indica qué pasa con cada una.
 
-La búsqueda de la tienda es por "contiene" y desde el 26/11 ignora tildes: `translate(lower(Name), 'áéí…', 'aei…') LIKE '%texto%'`. Ningún índice B-tree acelera un `LIKE` que empieza con `%`. Con 24 productos no importa; a escala se usaría un índice de trigramas (`pg_trgm`) sobre esa expresión.
+| Consulta | Índice | Notas |
+|---|---|---|
+| Listado paginado de la tienda y del admin (`ORDER BY Name, Id`) | `ix_product_name` (`Name, Id`) | Recorre en orden y corta en la página: no ordena toda la tabla |
+| Búsqueda por nombre sin tildes (`translate(lower(Name), …) LIKE '%texto%'`) | `ix_product_search` (GIN de trigramas, extensión `pg_trgm`) | Es la única forma de indexar un "contiene". La expresión del índice es exactamente la que genera EF desde `SearchText` (un test controla que no se separen) |
+| Historial de stock de un producto (`ORDER BY Id DESC`) | `ix_stockmovement_product` (`ProductId, Id DESC`) | También es el índice de la clave foránea `ProductId` |
+| Hijas de una categoría y clave foránea `ParentId` | `ux_category_parent_name` (`ParentId, Name`) | El `UNIQUE` de la sección 3 tiene `ParentId` como primera columna, así que sirve para las dos cosas |
+| Reservas de un pedido | Clave primaria de `StockReservation` (`OrderId, ProductId`) | Se buscan siempre por pedido |
+| Clave foránea `StockReservation.ProductId` | Sin índice propio | Solo se usaría al borrar un producto, y los productos nunca se borran (baja lógica) |
+| Clave foránea `Product.CategoryId` | Sin índice propio | Ninguna consulta busca productos por categoría (sin filtro por categoría, ver sección 3) y las categorías no se borran |
+
+`ix_product_name_lower`, que existía antes, se sacó: la búsqueda es por "contiene" y nunca lo usaba. `ix_product_category` (`CategoryId WHERE Active`) se sacó el 04/12 junto con el filtro `?categoryId=`, que era la única consulta que lo usaba.
+
+**Evidencia (03/12/2026).** Con 24 productos PostgreSQL recorre la tabla entera, porque es más barato. Para medir con volumen se cargaron 50.000 productos en una base descartable y se corrieron las consultas que genera la API, sin forzar el plan:
+
+| Consulta | Plan que eligió PostgreSQL | Tiempo |
+|---|---|---|
+| Total de la búsqueda "yerba" (501 resultados) | Bitmap Index Scan sobre `ix_product_search` | 4,3 ms (sin índices: 362 ms) |
+| Página de la búsqueda | Index Scan sobre `ix_product_name` | 8,3 ms |
+| Página 2 del listado | Index Scan sobre `ix_product_name` | 0,07 ms |
+
+Después de una carga masiva, el índice GIN rinde recién cuando `VACUUM` incorpora las filas nuevas (antes quedan en su lista de pendientes). En funcionamiento normal lo hace solo el autovacuum de PostgreSQL.
 
 ## 6. Consultas útiles
 
 ```sql
 -- Historial de stock de un producto
-SELECT "CreatedAt", "Delta", "Reason", "OrderId"
-FROM catalogo."StockMovement" WHERE "ProductId" = 1 ORDER BY "CreatedAt" DESC;
+SELECT "CreatedAt", "Delta", "Reason", "OrderId", "ActorType", "ActorName"
+FROM catalogo."StockMovement" WHERE "ProductId" = 1 ORDER BY "Id" DESC;
 
 -- Reservas de un pedido y si se devolvieron
 SELECT "ProductId", "Quantity", "Status" FROM catalogo."StockReservation" WHERE "OrderId" = '<id del pedido>';

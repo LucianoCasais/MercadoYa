@@ -576,7 +576,8 @@
                   "pm.test(\"Responde 202\", () => pm.response.to.have.status(202));",
                   "const o = pm.response.json();",
                   "pm.test(\"Nace Pendiente\", () => pm.expect(o.status).to.eql(\"Pendiente\"));",
-                  "pm.collectionVariables.set(\"orderId\", o.id);"
+                  "pm.collectionVariables.set(\"orderId\", o.id);",
+                  "pm.test(\"Guarda la forma de entrega y el contacto\", () => { pm.expect(o.deliveryMethod).to.eql(\"Retiro\"); pm.expect(o.contactPhone).to.eql(\"11 5555-1234\"); pm.expect(o.contactEmail).to.eql(\"cliente@mercadoya.local\"); });"
                 ]
               }
             }
@@ -611,7 +612,7 @@
             "description": "Checkout asíncrono: responde 202 con el pedido Pendiente; el worker lo confirma o rechaza en unos segundos. La `Idempotency-Key` evita duplicar la compra si se repite el pedido. El `X-Correlation-Id` aparece en los logs de api, worker y payments.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -660,7 +661,56 @@
             "description": "Misma `Idempotency-Key`: devuelve el mismo pedido (200) y no crea otro.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Misma clave con otro carrito (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Dice que la clave ya se uso\", () => pm.expect(pm.response.json().title).to.eql(\"Clave de idempotencia reutilizada\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "Corre despues de `Crear pedido` y de `Repetir el mismo pedido`: usa la MISMA `Idempotency-Key` pero con otra cantidad. Responde 409 (la clave ya se uso para un pedido con otro contenido) y no crea ni devuelve ningun pedido.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 2\n    }\n  ],\n  \"deliveryMethod\": \"Retiro\",\n  \"contactPhone\": \"11 5555-1234\",\n  \"contactEmail\": \"cliente@mercadoya.local\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -741,6 +791,55 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"items\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pedido sin datos de entrega (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Pide la forma de entrega\", () => pm.expect(pm.response.json().detail).to.include(\"forma de entrega\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "orders"
+              ]
+            },
+            "description": "Todo pedido necesita forma de entrega (`deliveryMethod`: Retiro o Envio), `contactPhone` y `contactEmail`; con Envio, también `deliveryAddress`. Sin ellos responde 400 y no se crea nada.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": {{productId}},\n      \"quantity\": 1\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1157,6 +1256,47 @@
           }
         },
         {
+          "name": "Historial de stock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "const h = pm.response.json();",
+                  "pm.test(\"Stock actual 15\", () => pm.expect(h.stock).to.eql(15));",
+                  "pm.test(\"El más nuevo es el ajuste +5 del admin\", () => {",
+                  "  pm.expect(h.items[0]).to.include({ reason: \"Ajuste\", delta: 5, stockAfter: 15, actorType: \"Admin\" });",
+                  "  pm.expect(h.items[0].actorId).to.be.a(\"string\");",
+                  "});",
+                  "pm.test(\"El primero es el stock inicial del alta\", () => pm.expect(h.items[h.items.length - 1]).to.include({ reason: \"Inicial\", actorType: \"Admin\" }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/products/{{newProductId}}/stock/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "products",
+                "{{newProductId}}",
+                "stock",
+                "history"
+              ]
+            },
+            "description": "Movimientos de stock del producto, del más nuevo al más viejo, con quién hizo cada uno y el stock que quedó. El último es el ajuste +5 del admin."
+          }
+        },
+        {
           "name": "Dar de baja",
           "event": [
             {
@@ -1262,6 +1402,46 @@
           }
         },
         {
+          "name": "Historial de estados del pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"La primera entrada es el alta, sin estado anterior\", () => {",
+                  "  const h = pm.response.json();",
+                  "  pm.expect(h).to.be.an(\"array\").that.is.not.empty;",
+                  "  pm.expect(h[0].from).to.eql(null);",
+                  "  pm.expect(h[0].to).to.eql(\"Pendiente\");",
+                  "  pm.expect(h[0].actorType).to.eql(\"Cliente\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/orders/{{orderId}}/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "orders",
+                "{{orderId}}",
+                "history"
+              ]
+            },
+            "description": "Una entrada por cada cambio de estado, de la más vieja a la más nueva: quién lo hizo (cliente, admin o sistema), de qué estado a cuál, el motivo si fue un rechazo y cuándo."
+          }
+        },
+        {
           "name": "Marcar entregado",
           "event": [
             {
@@ -1300,7 +1480,7 @@
             "description": "Confirmado → Entregado (o Cancelado, que devuelve el cobro y libera el stock). Si el pedido no está Confirmado: 409.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"Entregado\"\n}",
+              "raw": "{\n  \"status\": \"Entregado\",\n  \"note\": \"Opcional: una nota sobre la entrega\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1344,10 +1524,10 @@
                 "status"
               ]
             },
-            "description": "Un pedido Entregado ya no se puede cancelar.",
+            "description": "Un pedido Entregado ya no se puede cancelar: 409. Cancelar exige `note` (el motivo); sin él la respuesta es 400.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"Cancelado\"\n}",
+              "raw": "{\n  \"status\": \"Cancelado\",\n  \"note\": \"Motivo de la cancelación (3 a 200 caracteres)\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

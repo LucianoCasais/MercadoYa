@@ -23,7 +23,7 @@ service Payments {
   rpc RefundOrder (RefundOrderRequest) returns (RefundOrderReply);
 }
 message ChargeOrderRequest { string order_id = 1; int64 amount_cents = 2; }
-message ChargeOrderReply   { PaymentStatus status = 1; string reason = 2; }   // APROBADO o RECHAZADO
+message ChargeOrderReply   { PaymentStatus status = 1; string reason = 2; }   // APROBADO o RECHAZADO (con motivo)
 message RefundOrderRequest { string order_id = 1; int64 amount_cents = 2; }   // amount_cents: el total que se cobró
 message RefundOrderReply   { RefundStatus status = 1; }                       // REEMBOLSADO o SIN_COBRO
 ```
@@ -39,6 +39,17 @@ message RefundOrderReply   { RefundStatus status = 1; }                       //
 | `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `UNKNOWN`, `RESOURCE_EXHAUSTED`, `ABORTED` | Falla transitoria (servicio caído, lento o su base sin responder) | Polly reintenta. Cuenta para el circuit breaker. Si se agotan los intentos: `Rechazado (PagoNoDisponible)` y el stock vuelve |
 | `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, otros | Error de datos o de configuración (no se arregla reintentando) | No reintenta. Lo registra como error y deja el pedido `Rechazado (PagoNoDisponible)` con el stock liberado |
 
+**Motivos del rechazo.** `reason` es un código de una lista cerrada, como el motivo del pedido (`Order.Reason`), no texto libre. Así se traduce cada respuesta al estado final del pedido:
+
+| Respuesta de payments | `reason` | Se guarda en `PaymentRecord` | El pedido queda |
+|---|---|---|---|
+| `RECHAZADO` | `ImporteRechazado` (la regla del 999) | `Rechazado` con ese motivo (`CHECK`: es el único motivo que se guarda, y solo en los rechazos) | `Rechazado (PagoFallido)` |
+| `RECHAZADO` | `CobroReembolsado` (el cobro ya se devolvió) | Nada nuevo: sigue `Reembolsado` | `Rechazado (PagoFallido)` si todavía estaba Pendiente |
+| `RECHAZADO` | `PedidoAnulado` (se pidió la devolución antes de cobrar) | Nada nuevo: sigue `Anulado` | `Rechazado (PagoFallido)` si todavía estaba Pendiente |
+| `UNAVAILABLE` u otro error, después de los reintentos | — | Nada | `Rechazado (PagoNoDisponible)` |
+
+Cualquier `RECHAZADO` termina en `PagoFallido`: para el pedido importa que el cobro no se hizo, no la causa. La causa queda en payments y en los logs.
+
 ### 3.2 Devolución (`RefundOrder`)
 
 Devuelve el cobro de un pedido que se cancela o que vence. Es siempre por el total: `amount_cents` tiene que ser el importe cobrado.
@@ -48,7 +59,7 @@ Devuelve el cobro de un pedido que se cancela o que vence. Es siempre por el tot
 | Cobro `Aprobado` | `REEMBOLSADO` | Pasa a `Reembolsado`, con la fecha en `RefundedAt` |
 | Ya `Reembolsado` (devolución repetida) | `REEMBOLSADO` | Nada cambia: nunca se devuelve dos veces |
 | Cobro `Rechazado` | `SIN_COBRO` | Nada cambia: no se había cobrado |
-| Todavía sin cobro | `SIN_COBRO` | Se guarda `Anulado`: un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` ("Pedido anulado antes del cobro") |
+| Todavía sin cobro | `SIN_COBRO` | Se guarda `Anulado`: un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` con motivo `PedidoAnulado` |
 | Otro importe que el cobrado | `FAILED_PRECONDITION` | Nada cambia |
 
 Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMISSION_DENIED`) son los mismos que en el cobro.
@@ -60,11 +71,11 @@ Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMI
 | Operación | Puerto | Cadena | Quién la usa |
 |---|---|---|---|
 | Cobro | `IPaymentGateway` | `ResilientPaymentGateway` (Polly) → `GrpcPaymentGateway` → canal gRPC | La SAGA del worker (`OrderSagaProcessor`) |
-| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`); el vencimiento de pedidos todavía no la usa |
+| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`) y la SAGA del worker: pedido vencido, rechazo por `PagoNoDisponible` (por si el cobro se aplicó y la respuesta no llegó) y el worker que cobró un pedido que otro ya había rechazado |
 
 La devolución tiene su propio puerto porque no es parte de la compra: así los dobles de prueba del cobro no cambian. `GrpcPaymentGateway` implementa los dos.
 
-1. **Token de servicio:** `ServiceTokenProvider` pide a Keycloak un token del client `orders-worker` con *client credentials* y lo guarda en memoria. Lo renueva 30 s antes de que venza (los tokens duran 5 minutos).
+1. **Token de servicio:** `ServiceTokenProvider` pide a Keycloak un token del client `orders-worker` con *client credentials* y lo guarda en memoria. Lo renueva 30 s antes de que venza (los tokens duran 5 minutos). Si Keycloak falla por algo pasajero, repite el pedido hasta 3 veces (ver [`keycloak.md`](./keycloak.md), sección 4.2).
 2. **Metadata de cada llamada:**
    - `authorization: Bearer <token>`.
    - `x-correlation-id`: lo agrega `CorrelationIdHandler`. Es el mismo id que llegó en el mensaje de RabbitMQ, así que el cobro aparece en los logs con el id de la compra.
@@ -77,6 +88,8 @@ La devolución tiene su propio puerto porque no es parte de la compra: así los 
    | Timeout | 5 s por intento |
 
    El canal está configurado con `ThrowOperationCanceledOnCancellation`. Así, un timeout de Polly llega como su propia excepción y no como `RpcException(Cancelled)`. Por eso se reintenta y cuenta para el breaker.
+
+   También se acota a 5 s la espera del canal entre dos intentos de reconectarse (`MaxReconnectBackoff`; la librería la deja crecer hasta 120 s). Sin ese tope, tras una caída larga de payments el canal seguía fallando con `Error connecting to subchannel` aunque payments ya estuviera arriba: el 04/12, con payments apagado unos 4 minutos, un worker rechazó por `PagoNoDisponible` un pedido hecho 42 s después de que payments volvió. Con el tope, la misma prueba dio 6 de 6 pedidos `Confirmado` a los 35 s de la vuelta y ningún error de conexión. Lo controla `GrpcPaymentGatewayCodesTests.AddGrpcPaymentGateway_limita_la_espera_para_reconectarse_a_Payments`.
 4. **Resultado de la devolución:** `REEMBOLSADO` → `Refunded`; `SIN_COBRO` → `NothingCharged`. Si payments no responde tras los reintentos, o responde un error que no se arregla reintentando, devuelve `Unavailable`: quien llama no da por cancelado el pedido y pide reintentar. Repetir la devolución es seguro.
 5. **Registro:** `AddGrpcPaymentGateway` registra los dos puertos y lo llaman el worker y la API (en el `Program.cs` de cada una). La API usa `Payments:GrpcUrl` (en Docker, `Payments__GrpcUrl` del compose) y las mismas credenciales de `orders-worker` con las que ya se llama a sí misma para el stock. Con el cliente real en la API, el modo `Sync` del checkout también cobra por gRPC y deja de usar el cobro simulado en memoria.
 6. **Dirección:** `Payments:GrpcUrl`: `http://localhost:5003` con `dotnet run` y `http://payments:8081` en Docker.

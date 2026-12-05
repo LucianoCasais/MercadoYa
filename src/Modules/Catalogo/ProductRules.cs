@@ -48,8 +48,12 @@ public static partial class ProductRules
 
     public static bool IsLocalImagePath(string url) => LocalImagePath().IsMatch(url);
 
+    /// URL absoluta http o https, escrita con "://" y sin espacios: lo mismo que exige el CHECK de Product.ImageUrl en la base
+    /// ('^https?://\S+$'), asi lo que acepta la API nunca lo rechaza la base (Uri sola acepta, por ejemplo, "http:/x" o espacios).
     private static bool IsHttpUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
+        (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        && !url.Any(char.IsWhiteSpace)
+        && Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
 
     public static Dictionary<string, string[]> ValidateCreate(CreateProductRequest r)
     {

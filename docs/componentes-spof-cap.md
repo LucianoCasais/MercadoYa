@@ -23,7 +23,7 @@ En total, 8 contenedores que usan 0,8 GB de RAM. El orden de arranque es el sigu
 4. worker.
 5. web, que arranca cuando la api ya está iniciada.
 
-**Ningún servicio tiene política de reinicio (`restart`).** Si un contenedor se cae, o si se reinicia Docker Desktop, queda detenido hasta que alguien corra `docker compose up -d`. Lo comprobamos el 29/11: después de reabrir Docker Desktop, los 8 contenedores estaban `Exited`.
+**Política de reinicio.** Hasta el 29/11 ningún servicio tenía `restart`: después de reabrir Docker Desktop, los 8 contenedores estaban `Exited` y el sistema seguía detenido hasta que alguien corría `docker compose up -d`. El 04/12 se agregó `restart: unless-stopped` a los 7 servicios del compose: si un contenedor se cae, o si se reinicia Docker, vuelve solo; un `docker compose stop` manual sí lo deja detenido (es lo que usan las pruebas de este documento). Comprobado el 04/12 terminando el proceso de la api con `kill 1` dentro del contenedor (volvió sola y `RestartCount` dio 1); `docker kill` no sirve para esto porque Docker lo toma como parada manual. El reinicio de Docker Desktop también se comprobó: volvieron solos los 8 contenedores ([`pruebas-de-fallo.md`](./pruebas-de-fallo.md), 2.13). Aviso: si otro proyecto de Docker arranca a la vez y ocupa un puerto, el contenedor que lo necesite no vuelve (nos pasó una vez con `payments`). Un servicio que falla al arrancar (por ejemplo, sin su secreto) queda reiniciándose en bucle: se ve en `docker compose ps` y la causa en `docker compose logs <servicio>`.
 
 ## 2. Análisis de puntos únicos de falla (SPOF)
 
@@ -31,7 +31,7 @@ Un componente es un SPOF si, al caerse, deja sin funcionar algo que el usuario n
 
 | Si cae… | ¿SPOF? | Sigue funcionando | Deja de funcionar | Al volver | Evidencia |
 |---|---|---|---|---|---|
-| **postgres** | **Sí, el mayor:** guarda las tres bases, incluida la de Keycloak | Las páginas del catálogo que ya estaban en la caché (hasta 60 s, `X-Cache: HIT` en 5 ms), `/health/live` y los archivos de la web | Lo demás: el catálogo sin caché, el panel y las compras respondían **500** en la prueba del 29/11 (una compra tardó 6,7 s); desde la corrección responden **503** con `Retry-After`, `/health/ready` da 503 y no se puede iniciar sesión | La api se reconecta sola, sin reiniciarla. **Pero el primer token de servicio falló:** Keycloak usó una conexión ya cerrada y ese pedido quedó `Rechazado (StockNoDisponible)`. Desde la siguiente compra, normal | Prueba del 29/11 |
+| **postgres** | **Sí, el mayor:** guarda las tres bases, incluida la de Keycloak | Las páginas del catálogo que ya estaban en la caché (hasta 60 s, `X-Cache: HIT` en 5 ms), `/health/live` y los archivos de la web | Lo demás: el catálogo sin caché, el panel y las compras respondían **500** en la prueba del 29/11 (una compra tardó 6,7 s); desde la corrección responden **503** con `Retry-After`, `/health/ready` da 503 y no se puede iniciar sesión | La api se reconecta sola, sin reiniciarla. **Pero el primer token de servicio falló:** Keycloak usó una conexión ya cerrada y ese pedido quedó `Rechazado (StockNoDisponible)`. Desde la siguiente compra, normal. Desde el 04/12 el pedido de token se reintenta (hallazgo 2) | Prueba del 29/11 |
 | **keycloak** | **Sí**, para iniciar sesión y para los tokens de servicio | Catálogo, web y `/health/ready` (200). Quien ya tenía sesión sigue usando la tienda y el panel hasta que vence su token (5 min): la api valida con las claves que ya tiene en caché | No hay logins nuevos. Si la réplica del worker no tiene un token de servicio en caché, no puede reservar: el pedido queda `Rechazado (StockNoDisponible)`. No se cobra y no se pierde stock | El login y los tokens vuelven cuando Keycloak está *healthy* (unos 20 a 40 s después de arrancar) | Prueba del 29/11 |
 | **rabbitmq** | **Sí**, para comprar (modo Async) | Catálogo, panel y `/health/ready` (200, a propósito: no lo necesitan) | Crear pedidos: **503**, y el pedido queda `Rechazado (BrokerNoDisponible)`. Los mensajes que ya estaban en la cola se conservan (cola quorum persistente) | Una compra se confirma otra vez | Checklist E2E 12 a 14 · `pruebas-de-fallo.md` 2.1 |
 | **api** | **Sí** (una réplica) | Los archivos de la web: la tienda muestra el error con "Reintentar" | Todo lo demás. El worker no puede reservar: después de los reintentos y del circuit breaker, el pedido queda `Rechazado (StockNoDisponible)` | Sin estado: se puede reiniciar o replicar sin perder nada | `pruebas-de-fallo.md` 2.4 · prueba en el navegador del 26/11 |
@@ -43,10 +43,20 @@ Un componente es un SPOF si, al caerse, deja sin funcionar algo que el usuario n
 ### Hallazgos de las pruebas del 29/11
 
 1. **Con PostgreSQL caído, la api respondía 500 genérico y no 503. (Corregido)** Las compras y el panel devolvían `An error occurred while processing your request.` Ahora un manejador de excepciones (`DatabaseUnavailableHandler`) detecta que la base no responde (conexión rechazada, timeout o apagado del servidor) y contesta **503** con un mensaje claro y `Retry-After: 5`, como ya hace payments (`UNAVAILABLE`). Los errores de SQL o de datos siguen siendo 500. **Verificado el 29/11** con PostgreSQL caído (`docker compose stop postgres`): la web mostró "No pudimos acceder a la base de datos. Probá de nuevo en unos minutos." al confirmar una compra, y `dotnet test` pasó con los cambios.
-2. **El primer pedido después de que vuelve PostgreSQL se rechaza.** Keycloak reutiliza una conexión cerrada, el pedido de token del worker falla con 400 y el worker no lo reintenta, porque un 4xx se considera definitivo. Se puede mitigar de dos maneras:
-   - reintentar la obtención del token ante un error de Keycloak;
-   - configurar Keycloak para que valide las conexiones del pool antes de usarlas.
-3. **Sin `restart: unless-stopped`.** Una caída o un reinicio de Docker deja el sistema detenido hasta que alguien lo levante a mano.
+2. **El primer pedido después de que vuelve PostgreSQL se rechazaba. (Corregido el 04/12)** Keycloak usó una conexión cerrada, el pedido de token del worker falló con 400 y el worker no lo reintentó, porque un 4xx se considera definitivo. Ahora `ServiceTokenProvider` repite el pedido de token hasta 3 veces (esperas de 200 y 500 ms) cuando el problema es pasajero:
+   - sin respuesta: red caída, conexión rechazada o más de 3 s sin contestar;
+   - 5xx, 408 o 429;
+   - una falla interna de Keycloak al autenticar el client: `400 unauthorized_client` con la descripción "Unexpected error when authenticating client". Es lo que pasó el 29/11. El código es el mismo que el de un client mal configurado, así que lo que se mira es la descripción;
+   - otro 400 que no trae uno de los errores OAuth que dependen del client (`invalid_client`, `unauthorized_client`, `invalid_grant`, `invalid_request`, `invalid_scope`, `unsupported_grant_type`).
+
+   Un secreto incorrecto (Keycloak responde 401 `unauthorized_client` "Invalid client or Invalid client credentials") no se reintenta: falla enseguida y el log dice que hay que revisar `Keycloak:ClientSecret`. Si se agotan los 3 intentos, lanza un error 503, que en el worker Polly vuelve a reintentar como cualquier falla transitoria.
+
+   **Reproducido el 04/12.** Keycloak va a su base solo cuando el client no está en su caché, y su healthcheck (cada 10 s) descarta las conexiones cerradas. Por eso la falla aparece solo si el token se pide en los primeros segundos después de que vuelve PostgreSQL. Con la caché de Keycloak vacía y PostgreSQL reiniciado, el primer pedido de token recibió `400 unauthorized_client` "Unexpected error when authenticating client" (`500 unknown_error` si lo que falla es la búsqueda del realm) y el siguiente, 200. Con la app:
+   - **antes de esta corrección** el worker no reintentó, el pedido quedó `Rechazado (StockNoDisponible)` y el log pedía revisar el secreto (la primera versión del reintento trataba `unauthorized_client` como definitivo);
+   - **con la corrección**, el worker reintentó a los 200 ms y el pedido se confirmó, 10,6 s después de que volvió PostgreSQL.
+
+   Los tests de `ServiceTokenProviderTests` usan esas respuestas reales de Keycloak. La otra mitigación posible (que Keycloak valide las conexiones del pool) no hizo falta.
+3. **Sin `restart: unless-stopped`.** *Resuelto el 04/12 en el compose y comprobado con la caída del proceso de la api y con el reinicio de Docker Desktop (2.13).* Antes, una caída o un reinicio de Docker dejaba el sistema detenido hasta que alguien lo levantara.
 
 Después de cada prueba el sistema quedó consistente:
 
@@ -81,5 +91,5 @@ Para la demo local los SPOF se aceptan: es una sola máquina y el acta no pide a
 | Keycloak | Dos o más nodos en cluster, con base de datos en alta disponibilidad |
 | RabbitMQ | Cluster de 3 nodos: las colas ya son quorum, así que se replican sin cambiar código |
 | api, payments y web | Réplicas detrás de un balanceador. Son sin estado: la caché por réplica ya tiene TTL corto pensando en esto |
-| Reinicio | `restart: unless-stopped` en el compose o un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
+| Reinicio | En el compose ya está `restart: unless-stopped`. En producción, un orquestador (Kubernetes) que use `/health/live` y `/health/ready`, que ya existen |
 | Pedido aceptado sin publicar (si la api se cae entre guardar y publicar) | Ya cubierto: el barredor del worker lo republica a los 2 min y el pedido vence a los 15 (ver [secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente)). Un patrón *outbox* daría la garantía al instante |

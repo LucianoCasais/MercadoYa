@@ -13,6 +13,7 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/consistencia-eventual.md`](docs/consistencia-eventual.md) | Qué es consistente, la zona de consistencia eventual y sus garantías |
 | [`docs/mensajeria.md`](docs/mensajeria.md) | RabbitMQ: topología, mensaje, reintentos y cola de mensajes muertos |
 | [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
+| [`docs/pedidos-er.md`](docs/pedidos-er.md) | ER del esquema `pedidos`: tablas, restricciones, y qué consulta usa cada índice |
 | [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
 | [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
 | [`docs/componentes-spof-cap.md`](docs/componentes-spof-cap.md) | Tabla de componentes del despliegue, puntos únicos de falla (probados) y análisis CAP |
@@ -64,7 +65,7 @@ El checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el
 ```bash
 docker compose ps                                  # postgres, keycloak, rabbitmq, api y payments en (healthy); worker y web en Up
 curl http://localhost:5001/health/ready            # {"status":"Healthy", ...}
-python tests/e2e/checklist_e2e.py                  # 31 comprobaciones de punta a punta (deja datos de prueba)
+python tests/e2e/checklist_e2e.py                  # 36 comprobaciones de punta a punta (deja datos de prueba)
 python tests/e2e/verificar_permisos.py             # 401/403 en todos los endpoints de admin (no modifica datos)
 ```
 
@@ -99,6 +100,8 @@ docker compose up -d postgres keycloak rabbitmq
 
 Si el sistema completo ya estaba levantado: `docker compose stop api payments worker web`.
 
+La api y el worker toman el secreto del client `orders-worker` del perfil de `Properties/launchSettings.json`, que `dotnet run` usa por defecto. El código no trae un valor por defecto: sin `Keycloak:ClientSecret` no arrancan (por ejemplo, con `--no-launch-profile`).
+
 Usuarios de prueba del realm `mercadoya`: `admin@mercadoya.local` / `Admin123!` (rol `admin`) y `cliente@mercadoya.local` / `Cliente123!` (rol `cliente`). Los clientes que se registren por su cuenta reciben el rol `cliente`.
 
 Para reiniciar todo desde cero (scripts SQL, realm y topología se aplican solo en el primer arranque): `docker compose down -v && docker compose up -d --build`.
@@ -129,7 +132,7 @@ Los scripts de `infra/postgres/init/` se ejecutan en orden al crear el volumen:
 | Script | Contenido |
 |---|---|
 | `01-databases.sql` | BD `payments` (propia del servicio de pagos) y `keycloak` |
-| `02-mercadoya-schema.sql` | Esquemas `catalogo` (Category jerárquica con `ParentId`, Product, StockMovement, StockReservation) y `pedidos` (Order, OrderItem) |
+| `02-mercadoya-schema.sql` | Esquemas `catalogo` (Category jerárquica con `ParentId`, Product, StockMovement, StockReservation) y `pedidos` (Order, OrderItem, OrderStatusHistory: quién cambió cada estado, cuándo y por qué) |
 | `03-seed.sql` | Árbol del menú (6 categorías, 24 subcategorías, 96 hojas) y 24 productos con stock inicial |
 | `04-payments-schema.sql` | `PaymentRecord` con `OrderId` único |
 
@@ -150,20 +153,20 @@ Detalle de los flujos, la validación del token y las tareas comunes en [`docs/k
 
 ## RabbitMQ (`infra/rabbitmq/definitions.json`)
 
-Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orders.dlx` → cola `orders.dead`. Routing key `order.requested`.
+Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orders.dlx` → cola `orders.dead`. Routing key `order.requested`. El archivo es una plantilla: la contraseña del usuario `mercadoya` sale de `RABBITMQ_PASSWORD` (`.env`) y el compose la escribe al arrancar el broker. Todos los servicios del compose tienen `restart: unless-stopped`.
 
 ## Módulos
 
 | Proyecto | Responsabilidad | Estado |
 |---|---|---|
 | `MercadoYa.Shared` | Roles, políticas, contratos del mensaje y validación JWT con Keycloak | Listo |
-| `Modules/Catalogo` | Productos y árbol de categorías; listado con búsqueda, filtro por `categoryId` (incluye descendientes), paginación y detalle públicos | Listo: lectura con caché en memoria (header `X-Cache: HIT/MISS`, se invalida con el ABM y con cada cambio de stock; TTL 60 s) y ABM admin (`/api/v1/admin/products`, baja lógica) |
-| `Modules/Inventario` | Reserva atómica e idempotente, liberación, endpoints internos de stock y ajuste del admin (`PATCH /api/v1/admin/products/{id}/stock`, registra `StockMovement`) | Listo |
+| `Modules/Catalogo` | Productos y árbol de categorías; listado con búsqueda, paginación y detalle públicos (sin filtro por categoría: el acta lo deja fuera) | Listo: lectura con caché en memoria (header `X-Cache: HIT/MISS`, se invalida con el ABM y con cada cambio de stock; TTL 60 s) y ABM admin (`/api/v1/admin/products`, baja lógica) |
+| `Modules/Inventario` | Reserva atómica e idempotente, confirmación y liberación, endpoints internos de stock, ajuste del admin (`PATCH /api/v1/admin/products/{id}/stock`) e historial de stock con quién hizo cada movimiento (`GET /api/v1/admin/products/{id}/stock/history`) | Listo |
 | `Modules/Pedidos` | Entidades, máquina de estados, checkout (Sync y Async con RabbitMQ), pedidos del cliente y del admin, SAGA con compensación y resiliencia con Polly | Listo |
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
 | `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los pedidos Pendiente y los vence a los 15 min; 2 réplicas en Docker | Listo |
 | `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (435 tests, 94,9 % de cobertura sin el código generado) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (748 tests, todos correctos el 04/12; cobertura de 95,6 % sin el código generado, medida el 04/12 cuando eran 683) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

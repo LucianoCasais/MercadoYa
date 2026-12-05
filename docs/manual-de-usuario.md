@@ -77,14 +77,14 @@ Al hacer clic en el nombre de un producto se abre su detalle: precio, descripci�
 
 ### 3.4 Comprar: el checkout en 5 pasos
 
-La barra de avance muestra: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
+La barra de avance muestra: **Revisar carrito → Datos del comprador y de entrega → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
 
 | Paso | Qué hacer |
 |---|---|
 | 1. Revisar carrito | Es la pantalla del carrito (3.3): comprobar productos, cantidades y total, y apretar **Continuar** |
-| 2. Datos del comprador | Se muestran el nombre, el correo y el usuario con los que iniciaste sesión. No hay que escribir nada |
+| 2. Datos del comprador y de entrega | Se muestran tu nombre y usuario. Hay que completar: **forma de entrega** (*Retiro en el local* o *Envío a domicilio*), la **dirección de entrega** (solo si elegís envío: de 5 a 200 caracteres), un **teléfono de contacto** (de 8 a 15 dígitos; se admiten espacios, guiones, paréntesis y un + inicial) y un **email de contacto** (se propone el de tu cuenta, pero lo podés cambiar). Los campos con error se marcan en rojo con el motivo y **Siguiente** no avanza hasta corregirlos. Si el pedido es rechazado y volvés al carrito para reintentarlo, los datos que cargaste siguen ahí, incluso si cambiás de productos; se pierden si vaciás el carrito o recargás la página |
 | 3. Pago | "Pago simulado. No se cobra dinero real ni se piden datos de tarjeta." |
-| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …". Apretá **Confirmar compra** |
+| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra** |
 | 5. Seguimiento | Se abre solo con el estado del pedido (ver 3.5) |
 
 Se puede ir hacia atrás en cualquier paso con **Atrás** (desde el paso 2 vuelve al carrito). Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
@@ -150,8 +150,23 @@ La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inac
 | **Buscar** | Escribir en "Buscar por nombre" | Filtra la lista |
 | **Editar** | Botón **Editar** | Abre el formulario con los datos actuales |
 | **Ajustar stock** | Botón **Ajustar stock** → ingresar un número (por ejemplo `10` o `-2`) → **Aplicar** | Suma o resta unidades. Muestra "Quedará en N" antes de aplicar. No permite dejar el stock en negativo |
+| **Ver el historial de stock** | Botón **Historial** (o "Ver historial" al editar el producto) | Lista cada movimiento, del más nuevo al más viejo: fecha, motivo, cantidad, el stock que quedó, quién lo hizo y el pedido que lo originó |
 | **Dar de baja** | Botón **Dar de baja** y confirmar | El producto deja de verse en la tienda ("quedó inactivo"). Los pedidos ya hechos no cambian |
 | **Reactivar** | Botón **Reactivar** en un producto inactivo | Vuelve a estar a la venta |
+
+![Historial de stock de un producto](img/manual/07a-admin-historial-stock.png)
+
+**Cómo leer el historial de stock.** Cada fila es un cambio de stock:
+
+| Motivo | Cuándo aparece | Quién figura |
+|---|---|---|
+| Stock inicial | Al dar de alta el producto | El admin que lo creó (o "Datos de prueba" en los productos de ejemplo) |
+| Ajuste manual | Cada **Ajustar stock** | El admin que lo hizo |
+| Venta | Un cliente compró: el stock se descuenta al reservarlo | "Procesamiento de pedidos" (sistema), con el número de pedido |
+| Devolución (pedido rechazado o vencido) | El pago falló, un servicio no respondió o el pedido venció | "Procesamiento de pedidos", con el número de pedido |
+| Devolución (pedido cancelado) | Un admin canceló el pedido | "Procesamiento de pedidos", con el número de pedido. Quién lo canceló se ve en el historial del pedido (sección 4.3) |
+
+"Stock después" es el stock que quedó con ese movimiento; el de la primera fila coincide con el stock actual.
 
 ### 4.2 Crear o editar un producto
 
@@ -176,12 +191,13 @@ Los errores se marcan en cada campo ("Revisá los datos marcados"). Al terminar,
 La lista muestra el pedido (los primeros 8 caracteres de su identificador), el comprador, la fecha, el total y el estado, con paginación.
 
 - **Filtrar:** el selector **Estado** permite ver Todos o solo Pendiente, Confirmado, Rechazado, Entregado o Cancelado. **Actualizar** vuelve a consultar.
-- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.).
+- **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.). Debajo de los productos está **Entrega y contacto** (forma de entrega, dirección si es envío, teléfono y email que dejó el cliente; la lista también muestra la forma de entrega de cada pedido) y después el **Historial de estados**: una fila por cada cambio del pedido, con la fecha y hora, el cambio ("Pendiente → Confirmado"; el primero es "Alta del pedido"), el motivo (si fue un rechazo, la causa; si un administrador canceló, lo que escribió) y **quién** lo hizo: el cliente, un administrador (con su nombre) o el sistema (`SAGA (worker)` o `Checkout (API)`). Si cancelás o marcás un pedido como entregado, tu cambio aparece en el historial con tu nombre; si pasás el cursor sobre el nombre se ve el identificador de usuario.
 - **Cambiar el estado:** solo los pedidos **Confirmados** tienen botones de acción:
   - **Marcar entregado:** el pedido pasa a Entregado.
-  - **Cancelar:** el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**. Pide confirmación y no se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.
+  - **Cancelar:** abre un formulario donde **hay que escribir el motivo** (de 3 a 200 caracteres; el botón **Confirmar cancelación** no se habilita antes). Al confirmar, el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**; el motivo queda en el historial. No se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.
+  - **Si otra persona lo cambió antes:** si otro administrador ya entregó o canceló el mismo pedido, aparece un aviso (el pedido ya cambió de estado), la lista se actualiza y no se devuelve nada dos veces. Si el aviso dice que el pedido está en uso, esperá unos segundos y volvé a intentar.
 
-Los pedidos **Pendientes** todavía los está procesando el sistema y no se pueden modificar. Si queda sin resolverse, el sistema lo vuelve a intentar solo a los 2 minutos y, si pasan 15 minutos, lo rechaza con el motivo "Venció sin procesarse (más de 15 minutos)": se devuelve el cobro si lo hubo y se libera el stock. Si ves uno por mucho tiempo, consultá a soporte técnico (ver [`mensajeria.md`](mensajeria.md#8-la-cola-de-mensajes-muertos-ordersdead)).
+Los pedidos **Pendientes** todavía los está procesando el sistema y no se pueden modificar (tampoco cancelar): se resuelven solos en segundos y, si el administrador los tocara a la vez que el sistema, los dos podrían pisarse. Si queda sin resolverse, el sistema lo vuelve a intentar solo a los 2 minutos y, si pasan 15 minutos, lo rechaza con el motivo "Venció sin procesarse (más de 15 minutos)": se devuelve el cobro si lo hubo y se libera el stock. Si ves uno por mucho tiempo, consultá a soporte técnico (ver [`mensajeria.md`](mensajeria.md#8-la-cola-de-mensajes-muertos-ordersdead)).
 
 **Recorrido de un pedido:** nace **Pendiente** y lo resuelve el sistema: pasa a **Confirmado** (pago aprobado) o a **Rechazado** (estado final). Solo desde Confirmado interviene el administrador: **Entregado** o **Cancelado** (estados finales).
 

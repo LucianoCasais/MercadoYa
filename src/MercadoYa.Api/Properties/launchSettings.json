@@ -4,7 +4,8 @@
       "commandName": "Project",
       "launchBrowser": false,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Keycloak__ClientSecret": "dev-only-change-me"
       },
       "applicationUrl": "http://localhost:5001"
     }

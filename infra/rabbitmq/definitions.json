@@ -2,7 +2,7 @@
   "users": [
     {
       "name": "mercadoya",
-      "password": "mercadoya_dev",
+      "password": "@@RABBITMQ_PASSWORD@@",
       "tags": "administrator",
       "limits": {}
     }
