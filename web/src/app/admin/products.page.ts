@@ -151,6 +151,7 @@ export class AdminProductsPage implements OnInit {
     this.api.deactivate(p.id).subscribe({
       next: () => {
         this.patch(p.id, { active: false });
+        this.refresh(p.id);   // la baja cambia la version del producto: sin releerlo, "Reactivar" recibiria 409
         this.busyId.set(null);
         this.notice.set({ ok: true, text: `"${p.name}" quedó inactivo.` });
       },
@@ -160,14 +161,18 @@ export class AdminProductsPage implements OnInit {
 
   protected reactivate(p: AdminProduct): void {
     this.busyId.set(p.id);
-    const { name, description, priceCents, categoryId, imageUrl } = p;
-    this.api.update(p.id, { name, description, priceCents, categoryId, imageUrl, active: true }).subscribe({
+    const { name, description, priceCents, categoryId, imageUrl, version } = p;
+    this.api.update(p.id, { name, description, priceCents, categoryId, imageUrl, active: true, version }).subscribe({
       next: (updated) => {
         this.patch(p.id, updated);
         this.busyId.set(null);
         this.notice.set({ ok: true, text: `"${p.name}" vuelve a estar a la venta.` });
       },
-      error: (e: HttpErrorResponse) => this.fail(e),
+      error: (e: HttpErrorResponse) => {
+        this.fail(e);
+        // 409: otro admin cambio el producto desde que se cargo la tabla; se muestra como esta ahora.
+        if (e.status === 409) this.refresh(p.id);
+      },
     });
   }
 

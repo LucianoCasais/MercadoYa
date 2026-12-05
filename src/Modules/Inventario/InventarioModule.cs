@@ -329,7 +329,8 @@ public static class InventarioModule
     {
         v1.MapPatch("/admin/products/{id:int}/stock", async (int id, StockAdjustRequest r, StockService s, HttpContext http, CancellationToken ct) =>
         {
-            if (r.Delta == 0 || Math.Abs(r.Delta) > StockService.MaxAdjustDelta)
+            // Sin Math.Abs: Math.Abs(int.MinValue) lanza OverflowException y un delta de -2147483648 respondia 500.
+            if (r.Delta is 0 or > StockService.MaxAdjustDelta or < -StockService.MaxAdjustDelta)
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                     { ["delta"] = [$"El ajuste debe ser distinto de 0 y de hasta {StockService.MaxAdjustDelta} unidades."] });
             var res = await s.AdjustAsync(id, r.Delta, StockActor.Admin(http.User), ct);

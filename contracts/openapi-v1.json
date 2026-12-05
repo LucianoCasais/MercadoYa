@@ -101,6 +101,10 @@
           "stock": {
             "format": "int32",
             "type": "integer"
+          },
+          "version": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -632,6 +636,10 @@
           "priceCents": {
             "format": "int64",
             "type": "integer"
+          },
+          "version": {
+            "nullable": true,
+            "type": "string"
           }
         },
         "type": "object"
@@ -926,7 +934,7 @@
     },
     "/api/v1/admin/products": {
       "get": {
-        "description": "Incluye los productos inactivos. `search` busca por nombre sin distinguir mayúsculas ni tildes; `pageSize` admite hasta 100.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Incluye los productos inactivos. `search` busca por nombre sin distinguir mayúsculas ni tildes (hasta 100 caracteres); `pageSize` admite hasta 100.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "query",
@@ -964,6 +972,16 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "description": "Falta el token o no es válido (vencido, firma, emisor o audiencia incorrectos)."
@@ -1079,7 +1097,7 @@
         ]
       },
       "get": {
-        "description": "**Acceso:** solo el rol `admin`.",
+        "description": "Incluye `version`, la huella de los datos editables: la edición la devuelve para detectar cambios de otro admin.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",
@@ -1130,7 +1148,7 @@
         ]
       },
       "put": {
-        "description": "Cambia los datos del producto (no su stock; para eso está el ajuste de stock). Usa concurrencia optimista: si otro cambio pisó el producto en el medio, responde 409.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Cambia los datos del producto (no su stock; para eso está el ajuste de stock). Concurrencia optimista: con la `version` que devolvió la API al cargar el producto, si otro admin lo cambió desde entonces (lo editó, lo dio de baja o lo reactivó) responde 409 y no pisa ese cambio. Las ventas y los ajustes de stock no cambian la `version`. Sin `version`, gana la última edición.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",

@@ -14,6 +14,8 @@ export interface AdminProduct {
   categoryId: number;
   imageUrl: string | null;
   active: boolean;
+  /** Huella de los datos editables (no del stock). Se devuelve al editar: si otro admin cambio el producto, la API responde 409. */
+  version: string;
 }
 
 export interface CreateProduct {
@@ -25,7 +27,10 @@ export interface CreateProduct {
   initialStock: number;
 }
 
-/** El stock no se edita aca: solo con adjustStock, que deja registro en StockMovement. */
+/**
+ * El stock no se edita aca: solo con adjustStock, que deja registro en StockMovement.
+ * version: la del producto que se cargo (AdminProduct.version). Si otro admin lo cambio desde entonces, la API responde 409.
+ */
 export interface UpdateProduct {
   name: string;
   description: string;
@@ -33,6 +38,7 @@ export interface UpdateProduct {
   categoryId: number;
   imageUrl: string | null;
   active: boolean;
+  version: string;
 }
 
 export interface Category {

@@ -39,6 +39,14 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
     private async Task<PagedResult<ProductDto>> SearchAsync(string search, int page = 1, int pageSize = 12) =>
         (await Public.GetFromJsonAsync<PagedResult<ProductDto>>($"/api/v1/products?search={Uri.EscapeDataString(search)}&page={page}&pageSize={pageSize}"))!;
 
+    /// Cuerpo de la edicion tal como lo arma la web: los datos que se cargaron (con su version) y lo que el admin cambio.
+    private static object Edit(AdminProductDto p, string? name = null, long? priceCents = null) =>
+        new { name = name ?? p.Name, description = p.Description, priceCents = priceCents ?? p.PriceCents, categoryId = p.CategoryId,
+              imageUrl = p.ImageUrl, active = p.Active, version = p.Version };
+
+    private async Task<AdminProductDto> AdminGetAsync(int id) =>
+        (await Admin.GetFromJsonAsync<AdminProductDto>($"/api/v1/admin/products/{id}"))!;
+
     private static async Task<Dictionary<string, string[]>> ErrorsOf(HttpResponseMessage r)
     {
         using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
@@ -207,6 +215,62 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
         Assert.Contains("categoryId", (await ErrorsOf(r)).Keys);
     }
 
+    // ---- textos que la base no guarda (NUL) y largos en caracteres: 400, nunca 500 ----
+
+    [Theory]
+    [InlineData("/api/v1/products")]         // publica: cualquiera, sin token, obtenia un 500
+    [InlineData("/api/v1/admin/products")]
+    public async Task Una_busqueda_con_un_NUL_responde_400(string path)
+    {
+        var client = path.Contains("/admin/") ? Admin : Public;
+
+        var r = await client.GetAsync($"{path}?search={Uri.EscapeDataString("caf\0e")}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Contains("search", (await ErrorsOf(r)).Keys);
+    }
+
+    [Fact]
+    public async Task El_alta_con_un_NUL_en_el_nombre_y_la_descripcion_responde_400_y_no_crea_el_producto()
+    {
+        var r = await Admin.PostAsJsonAsync("/api/v1/admin/products",
+            new { name = $"Yerba\0 {_tag}", description = "con\0palo", priceCents = 100, categoryId = await CategoryIdAsync(), initialStock = 1 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(["description", "name"], (await ErrorsOf(r)).Keys.Order());
+        Assert.Empty((await Admin.GetFromJsonAsync<PagedResult<AdminProductDto>>($"/api/v1/admin/products?search={_tag}"))!.Items);
+    }
+
+    [Fact]
+    public async Task La_edicion_con_un_NUL_responde_400_y_no_cambia_el_producto()
+    {
+        var p = await CreateAsync("Sin NUL");
+
+        var r = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}",
+            new { name = p.Name, description = "nueva\0", priceCents = p.PriceCents, categoryId = p.CategoryId, imageUrl = (string?)null, active = true });
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Contains("description", (await ErrorsOf(r)).Keys);
+        Assert.Equal("desc", (await Admin.GetFromJsonAsync<AdminProductDto>($"/api/v1/admin/products/{p.Id}"))!.Description);
+    }
+
+    [Fact]
+    public async Task Un_nombre_de_150_caracteres_con_emojis_se_guarda_y_uno_de_151_responde_400()
+    {
+        // Cada emoji es 1 caracter para la base (varchar(150)) y 2 unidades para .Length: antes la API rechazaba este nombre.
+        var category = await CategoryIdAsync();
+        var prefix = $"{_tag} ";
+        var name = prefix + string.Concat(Enumerable.Repeat("🙂", ProductRules.MaxNameLength - prefix.Length));
+
+        var created = await Admin.PostAsJsonAsync("/api/v1/admin/products", new { name, priceCents = 100, categoryId = category, initialStock = 0 });
+        var tooLong = await Admin.PostAsJsonAsync("/api/v1/admin/products", new { name = name + "🙂", priceCents = 100, categoryId = category, initialStock = 0 });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(name, (await created.Content.ReadFromJsonAsync<AdminProductDto>())!.Name);
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Contains("name", (await ErrorsOf(tooLong)).Keys);
+    }
+
     [Fact]
     public async Task La_edicion_cambia_los_datos_pero_no_el_stock()
     {
@@ -230,6 +294,83 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
             new { name = p.Name, description = p.Description, priceCents = p.PriceCents, categoryId = p.CategoryId, imageUrl = p.ImageUrl, active = true });
 
         Assert.Equal(HttpStatusCode.OK, (await Public.GetAsync($"/api/v1/products/{p.Id}")).StatusCode);
+    }
+
+    // ---- dos admins sobre el mismo producto (concurrencia optimista con la version) ----
+
+    [Fact]
+    public async Task Dos_admins_editan_el_mismo_producto_y_el_segundo_recibe_409_sin_pisar_el_cambio()
+    {
+        var p = await CreateAsync("Dos admins", priceCents: 1000);
+        var a = await AdminGetAsync(p.Id);   // el admin A abre el formulario
+        var b = await AdminGetAsync(p.Id);   // el admin B abre el mismo producto
+
+        var ra = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(a, priceCents: 2000));
+        var rb = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(b, name: $"Otro nombre {_tag}"));
+
+        Assert.Equal(HttpStatusCode.OK, ra.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, rb.StatusCode);
+        var final = await AdminGetAsync(p.Id);
+        Assert.Equal((a.Name, 2000L), (final.Name, final.PriceCents));   // el cambio de A sigue ahi
+    }
+
+    [Fact]
+    public async Task Una_venta_y_un_ajuste_de_stock_mientras_se_edita_no_dan_409()
+    {
+        var p = await CreateAsync("Venta en el medio", stock: 10);
+        var form = await AdminGetAsync(p.Id);
+        Assert.Equal(HttpStatusCode.OK, (await Admin.PatchAsJsonAsync($"/api/v1/admin/products/{p.Id}/stock", new { delta = -3 })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _api.Client(_api.Token("orders-worker")).PostAsJsonAsync("/internal/v1/stock/reservations",
+            new { orderId = Guid.NewGuid(), items = new[] { new { productId = p.Id, quantity = 2 } } })).StatusCode);
+
+        var r = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(form, name: $"Editado {_tag}"));
+
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var edited = (await r.Content.ReadFromJsonAsync<AdminProductDto>())!;
+        Assert.Equal(($"Editado {_tag}", 5), (edited.Name, edited.Stock));
+    }
+
+    [Fact]
+    public async Task Guardar_un_formulario_abierto_antes_de_la_baja_da_409_y_no_reactiva_el_producto()
+    {
+        var p = await CreateAsync("Baja en el medio");
+        var form = await AdminGetAsync(p.Id);                       // A abre el formulario (activo)
+        await Admin.DeleteAsync($"/api/v1/admin/products/{p.Id}");   // B lo da de baja
+
+        var r = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(form, priceCents: 5000));
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.False((await AdminGetAsync(p.Id)).Active);
+    }
+
+    [Fact]
+    public async Task Cinco_ediciones_simultaneas_con_la_misma_version_guardan_una_sola()
+    {
+        var p = await CreateAsync("Simultaneas");
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
+            Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(p, name: $"Edicion {i} {_tag}"))));
+
+        Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(4, results.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task La_version_es_la_misma_en_el_alta_el_detalle_y_el_listado_y_la_edicion_devuelve_la_nueva()
+    {
+        var p = await CreateAsync("Version");
+        var list = await Admin.GetFromJsonAsync<PagedResult<AdminProductDto>>($"/api/v1/admin/products?search={_tag}");
+
+        Assert.Equal(p.Version, (await AdminGetAsync(p.Id)).Version);
+        Assert.Equal(p.Version, Assert.Single(list!.Items).Version);
+
+        var edited = (await (await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(p, priceCents: 4321)))
+            .Content.ReadFromJsonAsync<AdminProductDto>())!;
+        Assert.NotEqual(p.Version, edited.Version);
+        // Con la version que devolvio la edicion se puede seguir editando; sin version, gana la ultima edicion (clientes viejos).
+        Assert.Equal(HttpStatusCode.OK, (await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}", Edit(edited, name: $"Otra {_tag}"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}",
+            new { name = $"Sin version {_tag}", description = "", priceCents = 1L, categoryId = p.CategoryId, active = true })).StatusCode);
     }
 
     [Fact]
@@ -264,6 +405,9 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
     [InlineData(-11, HttpStatusCode.Conflict)]
     [InlineData(0, HttpStatusCode.BadRequest)]
     [InlineData(100001, HttpStatusCode.BadRequest)]
+    [InlineData(-100001, HttpStatusCode.BadRequest)]
+    [InlineData(int.MaxValue, HttpStatusCode.BadRequest)]
+    [InlineData(int.MinValue, HttpStatusCode.BadRequest)]   // con Math.Abs respondia 500 (OverflowException)
     public async Task El_ajuste_de_stock_responde_segun_el_caso(int delta, HttpStatusCode expected)
     {
         var p = await CreateAsync("Ajuste", stock: 10);
