@@ -20,7 +20,7 @@ namespace MercadoYa.Tests;
 
 /// La API completa (Program real: versionado, auth, cache, health, ProblemDetails) en memoria, contra la BD mercadoya real.
 /// Keycloak se reemplaza por una clave de firma del test (igual que en PaymentsHost).
-public sealed class ApiHost(string connectionString) : WebApplicationFactory<CatalogProductLookup>
+public sealed class ApiHost(string connectionString, Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<CatalogProductLookup>
 {
     public const string Issuer = "http://localhost:8081/realms/mercadoya";
     public const string Audience = "mercadoya-api";
@@ -45,6 +45,7 @@ public sealed class ApiHost(string connectionString) : WebApplicationFactory<Cat
             // Sin Payments levantado: el cobro y la devolucion se simulan en memoria (la API real usa gRPC, ver AddGrpcPaymentGateway).
             s.AddScoped<MercadoYa.Modules.Pedidos.IPaymentGateway, MercadoYa.Modules.Pedidos.FakePaymentGateway>();
             s.AddScoped<MercadoYa.Modules.Pedidos.IPaymentRefunds, MercadoYa.Modules.Pedidos.FakePaymentRefunds>();
+            configureServices?.Invoke(s);   // el test puede reemplazar otras piezas (por ejemplo el cliente de stock)
         });
     }
 

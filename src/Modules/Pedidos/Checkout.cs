@@ -195,21 +195,23 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         return order is null ? null : ToResponse(order);
     }
 
-    /// Valida y unifica las lineas: al menos una, cantidades de 1 a 99, ids positivos, sin ids repetidos (se suman).
+    /// Valida y unifica las lineas: al menos una, ninguna nula, cantidades de 1 a 99, ids positivos, sin ids repetidos (se suman).
+    /// Las cantidades se suman como long: dos lineas del mismo producto con int.MaxValue desbordarian un int (y darian 500).
     public static IReadOnlyList<OrderLineRequest>? Normalize(IReadOnlyList<OrderLineRequest>? items, out string? error)
     {
         error = null;
         if (items is null || items.Count == 0) { error = "El pedido debe tener al menos un item."; return null; }
+        if (items.Any(i => i is null)) { error = "Hay una linea vacia en el pedido."; return null; }   // el JSON [null] llega como elemento nulo
         if (items.Any(i => i.ProductId <= 0)) { error = "Hay un producto con id invalido."; return null; }
         if (items.Any(i => i.Quantity <= 0)) { error = "Las cantidades deben ser mayores a 0."; return null; }
 
         var merged = items.GroupBy(i => i.ProductId)
-            .Select(g => new OrderLineRequest(g.Key, g.Sum(x => x.Quantity)))
+            .Select(g => (ProductId: g.Key, Quantity: g.Sum(x => (long)x.Quantity)))
             .OrderBy(l => l.ProductId)
             .ToList();
         if (merged.Count > MaxLines) { error = $"El pedido no puede tener mas de {MaxLines} productos distintos."; return null; }
         if (merged.Any(l => l.Quantity > MaxQuantityPerLine)) { error = $"La cantidad maxima por producto es {MaxQuantityPerLine}."; return null; }
-        return merged;
+        return merged.Select(l => new OrderLineRequest(l.ProductId, (int)l.Quantity)).ToList();
     }
 
     public static OrderResponse ToResponse(Order o) => new(

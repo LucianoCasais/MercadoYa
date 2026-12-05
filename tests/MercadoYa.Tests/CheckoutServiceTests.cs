@@ -469,6 +469,25 @@ public class CheckoutServiceTests
     }
 
     [Fact]
+    public void Normalize_rechaza_una_linea_nula_sin_lanzar_excepcion()
+    {
+        var lines = new List<OrderLineRequest> { null! };   // el JSON "items": [null]
+
+        Assert.Null(CheckoutService.Normalize(lines, out var error));
+        Assert.Equal("Hay una linea vacia en el pedido.", error);
+        Assert.Null(CheckoutService.Normalize(new List<OrderLineRequest> { new(1, 1), null! }, out _));
+    }
+
+    [Fact]
+    public void Normalize_rechaza_cantidades_que_desbordan_un_int_al_sumarse()
+    {
+        // 2147483647 + 2147483647 desborda un int: antes lanzaba OverflowException (500); ahora supera el maximo por producto y da 400.
+        Assert.Null(CheckoutService.Normalize(Items((1, int.MaxValue), (1, int.MaxValue)).Items, out var error));
+        Assert.Contains("99", error);
+        Assert.Null(CheckoutService.Normalize(Items((1, int.MaxValue)).Items, out _));
+    }
+
+    [Fact]
     public async Task El_pago_fake_rechaza_importes_que_terminan_en_999_centavos()
     {
         var gw = new FakePaymentGateway();
