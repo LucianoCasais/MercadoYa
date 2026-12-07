@@ -15,7 +15,11 @@
   </div>
 } @else if (!result()?.items?.length) {
   <div class="empty">
-    @if (search()) {
+    @if (result()?.total) {
+      <h2>La página {{ page() }} no existe</h2>
+      <p class="price">El listado llega hasta la página {{ pages }}.</p>
+      <a class="btn" routerLink="/tienda" [queryParams]="{ page: null }" queryParamsHandling="merge">Ir a la primera página</a>
+    } @else if (search()) {
       <h2>No encontramos productos para “{{ search() }}”</h2>
       <p class="price">Probá con otra palabra o revisá cómo está escrita.</p>
       <a class="btn" routerLink="/tienda">Ver todo el catálogo</a>

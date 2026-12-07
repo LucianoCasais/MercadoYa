@@ -1,11 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { BehaviorSubject, catchError, combineLatest, of, switchMap } from 'rxjs';
 import { AdminProduct, AdminProductsApi, PRODUCT_LIMITS } from '../core/admin-products.api';
 import { Paged } from '../core/products.api';
-import { readProblem } from '../core/problem';
+import { problemText } from '../core/problem';
 import { MoneyPipe } from '../shared/money.pipe';
+import { ProductListState } from './product-list-state';
 
 /** Admin · Productos: listado (incluye inactivos), busqueda, ajuste de stock, baja logica y reactivacion. */
 @Component({
@@ -18,7 +21,11 @@ export class AdminProductsPage implements OnInit {
   private readonly api = inject(AdminProductsApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly list = inject(ProductListState);
 
+  protected readonly limits = PRODUCT_LIMITS;
+  /** Texto del buscador. La URL (?q=) es la fuente de verdad; esto es solo lo que se esta escribiendo. */
   protected search = '';
   protected readonly page = signal(1);
   protected readonly result = signal<Paged<AdminProduct> | null>(null);
@@ -35,28 +42,55 @@ export class AdminProductsPage implements OnInit {
   protected delta: number | null = null;
   protected readonly deltaError = signal('');
 
+  /** Busqueda que esta en la URL: permite distinguir si la cambio esta pantalla o algo de afuera (el menu, volver atras). */
+  private pushed = '';
+  private readonly retry$ = new BehaviorSubject(0);
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+    this.destroyRef.onDestroy(() => clearTimeout(this.timer));
   }
 
   ngOnInit(): void {
-    // Mensaje que deja el formulario al guardar (router state; no queda en la URL).
-    const saved = (history.state as { notice?: string } | null)?.notice;
-    if (saved) this.notice.set({ ok: true, text: saved });
-    // Busqueda y pagina en la URL: al volver del formulario se recupera el mismo listado.
-    const qp = this.route.snapshot.queryParamMap;
-    this.search = qp.get('q') ?? '';
-    const page = Number(qp.get('page'));
-    this.page.set(Number.isInteger(page) && page > 0 ? page : 1);
+    if (this.list.notice) this.notice.set({ ok: true, text: this.list.notice });
+    this.list.notice = '';
     this.api.categories().subscribe({
       next: (cats) => this.categoryPath.set(new Map(cats.map((c) => [c.id, c.path]))),
       error: () => {
         /* sin categorias se muestra el id: no bloquea el panel */
       },
     });
-    this.load();
+    // La busqueda y la pagina viven en la URL (?q=&page=), como en la tienda: buscar, paginar o tocar "Productos" en el menu solo la
+    // cambian, y aca se vuelve a pedir el listado (switchMap descarta la respuesta anterior, que puede llegar despues que la nueva).
+    combineLatest([this.route.queryParamMap, this.retry$])
+      .pipe(
+        switchMap(([qp]) => {
+          const q = qp.get('q') ?? '';
+          const page = Number(qp.get('page'));
+          if (q !== this.pushed) this.search = this.pushed = q;
+          this.page.set(Number.isInteger(page) && page > 0 ? page : 1);
+          this.list.params.set({ q: qp.get('q'), page: qp.get('page') });
+          this.loading.set(true);
+          this.error.set('');
+          return this.api.list(q, this.page()).pipe(
+            catchError((e: HttpErrorResponse) => {
+              this.error.set(problemText(e));
+              return of(null);
+            }),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((r) => {
+        // Si se borro el ultimo de la pagina (o la URL traia una pagina que ya no existe) se vuelve a la ultima valida.
+        const last = r ? Math.max(1, Math.ceil(r.total / r.pageSize)) : this.page();
+        if (this.page() > last) {
+          this.show(last);
+          return;
+        }
+        this.result.set(r);
+        this.loading.set(false);
+      });
   }
 
   protected get pages(): number {
@@ -66,42 +100,26 @@ export class AdminProductsPage implements OnInit {
 
   protected onSearch(): void {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.page.set(1);
-      this.load();
-    }, 300);
+    this.timer = setTimeout(() => this.show(1), 300);
   }
 
   protected go(delta: number): void {
-    this.page.update((p) => p + delta);
-    this.load();
+    this.show(this.page() + delta);
   }
 
-  protected load(): void {
-    this.loading.set(true);
-    this.error.set('');
+  /** Pone la busqueda y la pagina en la URL (sin sumar una entrada al historial del navegador por cada letra). */
+  private show(page: number): void {
+    this.pushed = this.search.trim();
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { q: this.search.trim() || null, page: this.page() > 1 ? this.page() : null },
+      queryParams: { q: this.pushed || null, page: page > 1 ? page : null },
       replaceUrl: true,
     });
-    this.api.list(this.search, this.page()).subscribe({
-      next: (r) => {
-        // Si se borro el ultimo de la pagina (o la URL traia una pagina que ya no existe) se vuelve a la ultima valida.
-        const last = Math.max(1, Math.ceil(r.total / r.pageSize));
-        if (this.page() > last) {
-          this.page.set(last);
-          this.load();
-          return;
-        }
-        this.result.set(r);
-        this.loading.set(false);
-      },
-      error: (e: HttpErrorResponse) => {
-        this.error.set(readProblem(e).message);
-        this.loading.set(false);
-      },
-    });
+  }
+
+  /** Reintentar despues de un error: vuelve a pedir el mismo listado. */
+  protected load(): void {
+    this.retry$.next(this.retry$.value + 1);
   }
 
   // ---- Ajuste de stock ----
@@ -137,7 +155,7 @@ export class AdminProductsPage implements OnInit {
       error: (e: HttpErrorResponse) => {
         this.busyId.set(null);
         // 409: entre que se cargo la tabla y el ajuste hubo ventas; se muestra el error y se recarga el stock real.
-        this.deltaError.set(readProblem(e).fields['delta'] ?? readProblem(e).message);
+        this.deltaError.set(problemText(e));
         if (e.status === 409) this.refresh(p.id);
       },
     });
@@ -151,6 +169,7 @@ export class AdminProductsPage implements OnInit {
     this.api.deactivate(p.id).subscribe({
       next: () => {
         this.patch(p.id, { active: false });
+        this.refresh(p.id);   // la baja cambia la version del producto: sin releerlo, "Reactivar" recibiria 409
         this.busyId.set(null);
         this.notice.set({ ok: true, text: `"${p.name}" quedó inactivo.` });
       },
@@ -160,20 +179,24 @@ export class AdminProductsPage implements OnInit {
 
   protected reactivate(p: AdminProduct): void {
     this.busyId.set(p.id);
-    const { name, description, priceCents, categoryId, imageUrl } = p;
-    this.api.update(p.id, { name, description, priceCents, categoryId, imageUrl, active: true }).subscribe({
+    const { name, description, priceCents, categoryId, imageUrl, version } = p;
+    this.api.update(p.id, { name, description, priceCents, categoryId, imageUrl, active: true, version }).subscribe({
       next: (updated) => {
         this.patch(p.id, updated);
         this.busyId.set(null);
         this.notice.set({ ok: true, text: `"${p.name}" vuelve a estar a la venta.` });
       },
-      error: (e: HttpErrorResponse) => this.fail(e),
+      error: (e: HttpErrorResponse) => {
+        this.fail(e);
+        // 409: otro admin cambio el producto desde que se cargo la tabla; se muestra como esta ahora.
+        if (e.status === 409) this.refresh(p.id);
+      },
     });
   }
 
   private fail(e: HttpErrorResponse): void {
     this.busyId.set(null);
-    this.notice.set({ ok: false, text: readProblem(e).message });
+    this.notice.set({ ok: false, text: problemText(e) });
   }
 
   /** Vuelve a leer un producto (por ejemplo, despues de un 409 de stock). */

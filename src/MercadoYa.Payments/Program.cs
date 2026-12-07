@@ -13,7 +13,11 @@ builder.Services.AddDbContext<PaymentsDbContext>(o => o.UseNpgsql(cs));
 builder.Services.AddScoped<PaymentProcessor>();
 builder.Services.AddKeycloakAuth(builder.Configuration);   // firma, issuer, audience; la politica Worker exige azp = orders-worker
 builder.Services.AddGrpc();
-builder.Services.AddHealthChecks().AddNpgSql(cs, name: "payments-db", tags: [HealthChecksJson.ReadyTag]);
+builder.Services.AddSingleton<PaymentsWarmup>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PaymentsWarmup>());   // prepara la base y las claves antes del primer cobro
+builder.Services.AddHealthChecks()
+    .AddNpgSql(cs, name: "payments-db", tags: [HealthChecksJson.ReadyTag])
+    .AddCheck<PaymentsWarmup>("payments-warmup", tags: [HealthChecksJson.ReadyTag]);
 
 var app = builder.Build();
 app.UseCorrelationId();          // la metadata gRPC x-correlation-id llega como header HTTP/2: mismo middleware que la API
@@ -22,5 +26,5 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGrpcService<PaymentsService>();
-app.MapLiveAndReady();   // /health/live (el proceso responde) y /health/ready (y llega a su base); JSON por check
+app.MapLiveAndReady();   // /health/live (el proceso responde) y /health/ready (llega a su base y ya se preparo); JSON por check
 app.Run();

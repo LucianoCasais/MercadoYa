@@ -143,7 +143,7 @@ El panel tiene un **menú lateral** con **Productos**, **Pedidos**, **Ver la tie
 
 ![Panel de productos](img/manual/07-admin-productos.png)
 
-La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inactivo**) de cada producto, con búsqueda por nombre y paginación.
+La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inactivo**) de cada producto, con búsqueda por nombre y paginación. Al volver de editar un producto o de ver su historial, la lista queda como estaba (la misma búsqueda y la misma página); con **Productos** en el menú se ve completa.
 
 | Acción | Cómo | Resultado |
 |---|---|---|
@@ -176,13 +176,15 @@ Con **Nuevo producto** (o **Editar**) se abre el formulario:
 |---|---|
 | **Nombre** (obligatorio) | Hasta 150 caracteres |
 | **Descripción** | Hasta 2000 caracteres |
-| **Precio ($)** (obligatorio) | Mayor a 0, con hasta 2 decimales |
+| **Precio ($)** (obligatorio) | Mayor a 0 y hasta $ 100.000.000, con hasta 2 decimales |
 | **Stock inicial** (obligatorio, solo al crear) | Número entero entre 0 y 100.000. Después se cambia con **Ajustar stock** |
 | **Categoría** (obligatorio) | Se elige de la lista de categorías |
-| **Imagen** | Opcional. Una URL que empiece con `http://` o `https://`, o una imagen de la carpeta de la web, por ejemplo `/img/productos/yerba-mate-1kg.svg` (nombre en minúsculas con guiones; `.svg`, `.png`, `.jpg` o `.webp`). Muestra una vista previa |
+| **Imagen** | Opcional. Una URL que empiece con `http://` o `https://`, o una imagen de la carpeta de la web, por ejemplo `/img/productos/yerba-mate-1-kg.svg` (nombre en minúsculas con guiones; `.svg`, `.png`, `.jpg`, `.jpeg` o `.webp`). Muestra una vista previa |
 | **Activo** | Si está marcado, el producto se ve en la tienda |
 
 Los errores se marcan en cada campo ("Revisá los datos marcados"). Al terminar, **Crear producto** o **Guardar cambios**.
+
+**Si otro administrador cambió el producto mientras lo editabas** (lo guardó, lo dio de baja o lo reactivó), **Guardar cambios** no pisa lo que hizo: aparece el aviso "Otro admin lo modificó después de que lo abriste. Volvé a cargarlo y reintentá." con el botón **Recargar el producto**. Al recargar se ven los datos actuales; volvé a hacer tu cambio y guardá. Una venta del producto mientras editás no cuenta como cambio: el stock no es parte del formulario. Lo mismo pasa con **Reactivar** en el listado: si el producto había cambiado, se muestra el aviso y la fila se actualiza.
 
 ### 4.3 Pedidos
 

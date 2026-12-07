@@ -73,8 +73,8 @@ public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool 
 }
 
 /// Checkout. Dos modos (Checkout:Mode, ver CheckoutOptions):
-///  - Sync (por defecto, dias 3-7): crea el pedido, reserva stock, cobra y lo deja en su estado final dentro de la request.
-///  - Async (dia 8+): crea el pedido Pendiente, publica OrderRequested en RabbitMQ (con confirms) y devuelve 202; la SAGA
+///  - Sync (valor por defecto del codigo y de appsettings.json; el compose usa Async): crea el pedido, reserva stock, cobra y lo deja en su estado final dentro de la request.
+///  - Async (el del docker-compose): crea el pedido Pendiente, publica OrderRequested en RabbitMQ (con confirms) y devuelve 202; la SAGA
 ///    (reservar, cobrar, confirmar o compensar) la ejecuta el worker. Si no se puede publicar, el pedido queda Rechazado
 ///    (BrokerNoDisponible) y la API responde 503: no quedan pedidos huerfanos.
 /// Las compensaciones (liberar stock) siguen la logica de la SAGA documentada.
@@ -195,21 +195,23 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         return order is null ? null : ToResponse(order);
     }
 
-    /// Valida y unifica las lineas: al menos una, cantidades de 1 a 99, ids positivos, sin ids repetidos (se suman).
+    /// Valida y unifica las lineas: al menos una, ninguna nula, cantidades de 1 a 99, ids positivos, sin ids repetidos (se suman).
+    /// Las cantidades se suman como long: dos lineas del mismo producto con int.MaxValue desbordarian un int (y darian 500).
     public static IReadOnlyList<OrderLineRequest>? Normalize(IReadOnlyList<OrderLineRequest>? items, out string? error)
     {
         error = null;
         if (items is null || items.Count == 0) { error = "El pedido debe tener al menos un item."; return null; }
+        if (items.Any(i => i is null)) { error = "Hay una linea vacia en el pedido."; return null; }   // el JSON [null] llega como elemento nulo
         if (items.Any(i => i.ProductId <= 0)) { error = "Hay un producto con id invalido."; return null; }
         if (items.Any(i => i.Quantity <= 0)) { error = "Las cantidades deben ser mayores a 0."; return null; }
 
         var merged = items.GroupBy(i => i.ProductId)
-            .Select(g => new OrderLineRequest(g.Key, g.Sum(x => x.Quantity)))
+            .Select(g => (ProductId: g.Key, Quantity: g.Sum(x => (long)x.Quantity)))
             .OrderBy(l => l.ProductId)
             .ToList();
         if (merged.Count > MaxLines) { error = $"El pedido no puede tener mas de {MaxLines} productos distintos."; return null; }
         if (merged.Any(l => l.Quantity > MaxQuantityPerLine)) { error = $"La cantidad maxima por producto es {MaxQuantityPerLine}."; return null; }
-        return merged;
+        return merged.Select(l => new OrderLineRequest(l.ProductId, (int)l.Quantity)).ToList();
     }
 
     public static OrderResponse ToResponse(Order o) => new(
@@ -258,7 +260,7 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         try { await stock.ReleaseAsync(orderId, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Compensacion fallida: en la SAGA asincrona (dia 8+) esto deja el mensaje sin ack para reintentarlo.
+            // Compensacion fallida: en la SAGA asincrona esto deja el mensaje sin ack para reintentarlo.
             logger.LogError(ex, "No se pudo liberar el stock del pedido {OrderId}", orderId);
         }
     }

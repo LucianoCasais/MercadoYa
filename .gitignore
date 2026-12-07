@@ -8,3 +8,6 @@ node_modules/
 
 # Reportes de cobertura (dotnet test --collect:"XPlat Code Coverage" --results-directory ./coverage)
 coverage/
+
+# Cache de Python (scripts de tests/e2e)
+__pycache__/

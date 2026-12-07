@@ -1,6 +1,7 @@
 -- BD mercadoya: esquemas `catalogo` (Catalogo + Inventario) y `pedidos` (Pedidos).
 -- Importes en centavos (bigint). Los modulos se vinculan por identificadores.
--- La concurrencia optimista de Product usa la columna de sistema xmin (EF Core / Npgsql).
+-- Product no tiene columna de version: si dos admins editan el mismo producto, la API compara una huella de los datos
+-- (ProductRules.Version) con la fila bloqueada y el segundo recibe 409.
 CREATE SCHEMA IF NOT EXISTS catalogo;
 CREATE SCHEMA IF NOT EXISTS pedidos;
 

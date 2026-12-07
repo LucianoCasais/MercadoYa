@@ -9,7 +9,7 @@ namespace MercadoYa.Modules.Pedidos;
 public static class CheckoutEndpoints
 {
     /// POST /orders: solo rol cliente. El userId sale del claim `sub` del token, nunca del cuerpo.
-    /// Header obligatorio Idempotency-Key. Modo Sync: 200 con el pedido ya en su estado final. Modo Async (dia 8+): 202 con el
+    /// Header obligatorio Idempotency-Key. Modo Sync: 200 con el pedido ya en su estado final. Modo Async: 202 con el
     /// pedido Pendiente (el resultado se consulta con GET /orders/{id}); 503 si RabbitMQ no recibio el mensaje.
     public static IEndpointRouteBuilder MapCheckoutEndpoints(this IEndpointRouteBuilder v1)
     {

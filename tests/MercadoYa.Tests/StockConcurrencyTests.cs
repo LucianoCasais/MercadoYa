@@ -1,9 +1,10 @@
 using MercadoYa.Modules.Inventario;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Concurrencia de stock contra PostgreSQL real (dia 7): muchas compras a la vez sobre el mismo producto.
+/// Concurrencia de stock contra PostgreSQL real: muchas compras a la vez sobre el mismo producto.
 /// Cada operacion usa su propio DbContext y conexion (como cada request de la API), y todas arrancan a la vez.
 [Collection("postgres")]
 [Trait("Category", "Integracion")]
@@ -141,5 +142,49 @@ public sealed class StockConcurrencyTests(PostgresFixture pg)
 
         Assert.Equal(10, await pg.StockOfAsync(p));
         Assert.Equal(1, (await pg.MovementsOfAsync(p)).Count(m => m.Reason == "Liberacion"));
+    }
+
+    /// Cancelar pedidos de varios productos mientras otros compran los mismos. Si la devolucion no bloquea los productos en el mismo
+    /// orden que la reserva, dos operaciones se esperan entre si y PostgreSQL corta una (40P01): el admin recibia un 503 al cancelar.
+    [Fact]
+    public async Task Cancelar_y_comprar_a_la_vez_los_mismos_productos_no_se_traba_y_el_stock_cierra()
+    {
+        const int Stock = 1000, Pedidos = 24;
+        var products = new List<int>();
+        for (var i = 0; i < 6; i++) products.Add(await pg.NewProductAsync(Stock));
+
+        var random = new Random(7);   // semilla fija: los mismos carritos en cada corrida
+        List<StockItem> Cart() => products.OrderBy(_ => random.Next()).Take(random.Next(3, 7)).Select(p => new StockItem(p, 1)).ToList();
+        var toCancel = Enumerable.Range(0, Pedidos).Select(_ => (Order: Guid.NewGuid(), Items: Cart())).ToList();
+        var toBuy = Enumerable.Range(0, Pedidos).Select(_ => (Order: Guid.NewGuid(), Items: Cart())).ToList();
+
+        async Task<string> Run(Func<StockService, Task<string>> action)
+        {
+            await using var db = pg.NewContext();
+            return await action(new StockService(db));
+        }
+        foreach (var (order, items) in toCancel)
+        {
+            Assert.Equal("Reserved", await Run(async s => (await s.ReserveAsync(order, items, Ct)).ToString()));
+            Assert.Equal("Confirmed", await Run(async s => (await s.ConfirmAsync(order, Ct)).ToString()));
+        }
+        // Con estadisticas (en la base real las junta autovacuum) PostgreSQL recorre los productos en el orden fisico de la tabla, que las
+        // compras anteriores ya mezclaron. Sin ellas los recorre casi siempre por id y el problema no aparece.
+        await using (var db = pg.NewContext())
+            await db.Database.ExecuteSqlRawAsync("ANALYZE catalogo.\"Product\", catalogo.\"StockReservation\"");
+
+        var cancels = toCancel.Select<(Guid Order, List<StockItem> Items), Func<Task<string>>>(o => () => Run(async s =>
+        {
+            await s.ReleaseAsync(o.Order, "Cancelacion", Ct);
+            return "Devuelto";
+        }));
+        var purchases = toBuy.Select<(Guid Order, List<StockItem> Items), Func<Task<string>>>(o => () => Run(async s =>
+            (await s.ReserveAsync(o.Order, o.Items, Ct)).ToString()));
+        var results = await RaceAsync(cancels.Concat(purchases));   // un interbloqueo llegaria aca como excepcion
+
+        Assert.Equal(Pedidos, results.Count(r => r == "Devuelto"));
+        Assert.Equal(Pedidos, results.Count(r => r == nameof(ReserveResult.Reserved)));
+        foreach (var p in products)   // vuelve lo cancelado y queda descontado solo lo que se compro
+            Assert.Equal(Stock - toBuy.Count(o => o.Items.Any(i => i.ProductId == p)), await pg.StockOfAsync(p));
     }
 }

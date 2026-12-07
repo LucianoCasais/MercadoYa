@@ -1,9 +1,9 @@
-<nav class="crumb"><a routerLink="/admin/productos">← Productos</a></nav>
+<nav class="crumb"><a routerLink="/admin/productos" [queryParams]="list.params()">← Productos</a></nav>
 
 @if (notFound()) {
   <div class="empty">
     <h1>Producto no encontrado</h1>
-    <a class="btn" routerLink="/admin/productos">Volver al listado</a>
+    <a class="btn" routerLink="/admin/productos" [queryParams]="list.params()">Volver al listado</a>
   </div>
 } @else {
   <div class="bar">

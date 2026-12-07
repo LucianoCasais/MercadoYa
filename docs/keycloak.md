@@ -125,4 +125,4 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 
 - `SecurityTests` (`dotnet test`) recorre todos los endpoints con cada rol y con tokens inválidos: vencido, de otra audiencia, de otro emisor y con otra firma.
 - Idioma (30/11): con el realm importado en un Keycloak 26.0 limpio, la página de login pedida con `Accept-Language: en-US` responde `lang="es"`, "Inicia sesión en MercadoYa", "Contraseña", "Iniciar sesión" y "Regístrate", y una contraseña incorrecta muestra "Usuario o contraseña incorrectos.".
-- `tests/e2e/verificar_permisos.py` hace lo mismo contra el sistema levantado. Lee los endpoints del Swagger y prueba sin token, con token falsificado, como cliente, como worker y como admin. Resultado del 27/11: 9 de 9 endpoints de admin restringidos. Ver [`verificacion.md`](./verificacion.md), sección 1.2.
+- `tests/e2e/verificar_permisos.py` hace lo mismo contra el sistema levantado. Lee los endpoints del Swagger y prueba sin token, con token falsificado, como cliente, como worker y como admin. Resultado del 03/12: 11 de 11 endpoints de admin restringidos. Ver [`verificacion.md`](./verificacion.md), sección 1.2.

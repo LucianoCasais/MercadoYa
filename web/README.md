@@ -1,59 +1,35 @@
-# Web
+# Web (Angular)
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.2.8.
+Tienda y panel de administración de MercadoYa. Angular 22 (componentes standalone), Keycloak por `keycloak-js` (Authorization Code + PKCE) y nginx en Docker. El resto del sistema está en el [README de la raíz](../README.md).
 
-## Development server
+## Cómo se corre
 
-To start a local development server, run:
+- **Con todo el sistema (lo habitual):** `docker compose up -d --build web` desde la raíz y abrir http://localhost:3000. La imagen compila Angular en modo producción y lo sirve con nginx (`Dockerfile`, `nginx.conf`).
+- **En desarrollo, con recarga automática:** con la infraestructura y la api levantadas (`docker compose up -d`), desde esta carpeta:
 
-```bash
-ng serve
-```
+  ```bash
+  npm ci
+  npm start          # ng serve en http://localhost:4200
+  ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+  El client `web` de Keycloak acepta `http://localhost:4200/*` además del `:3000`.
 
-## Code scaffolding
+Las URL de la API (`http://localhost:5001`) y de Keycloak (`http://localhost:8081`, realm `mercadoya`, client `web`) están en `src/app/core/config.ts`.
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+## Estructura de `src/app`
 
-```bash
-ng generate component component-name
-```
+| Carpeta | Contenido |
+|---|---|
+| `tienda/` | Catálogo, producto, carrito, checkout y seguimiento del pedido |
+| `admin/` | Panel: productos (alta, edición, baja, ajuste de stock e historial) y pedidos (cambio de estado, cancelación con motivo) |
+| `core/` | Servicios de la API, sesión (`auth.service.ts`), interceptores de token y de errores, guards por rol, carrito y reglas de longitud de texto (`text-length.ts`) |
+| `shared/` | Pantalla 403, pipe de importes y pasos del checkout |
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+## Reglas que la web comparte con la API
 
-```bash
-ng generate --help
-```
+- Los largos de texto (motivo de cancelación, dirección y email del checkout) se cuentan en **caracteres** con `charLength` (`core/text-length.ts`), igual que PostgreSQL y la API: un emoji cuenta como 1. Con `.length` de JavaScript contaría 2 y la pantalla dejaría pasar o bloquearía textos de forma distinta a la API.
+- Los importes viajan en **centavos** y se muestran con `money.pipe.ts`.
 
-## Building
+## Pruebas
 
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Esta carpeta **no tiene tests unitarios** (no hay archivos `*.spec.ts`, así que `ng test` no tiene qué correr). Lo visual se comprueba a mano en el navegador y el flujo completo con `python tests/e2e/checklist_e2e.py` desde la raíz (ver [`docs/verificacion.md`](../docs/verificacion.md), secciones 3 y 3.1). La compilación se puede revisar con `npm run build`.

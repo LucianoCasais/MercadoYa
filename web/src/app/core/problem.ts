@@ -48,3 +48,12 @@ export function readProblem(e: HttpErrorResponse): ApiProblem {
       return problem('other', own || 'Ocurrió un error inesperado. Probá de nuevo.');
   }
 }
+
+/**
+ * Mensaje para una pantalla sin formulario: si la API rechazo un dato puntual (por ejemplo, una busqueda demasiado larga), lo que dijo
+ * sobre ese dato. "Revisá los datos marcados" solo sirve donde hay campos para marcar.
+ */
+export function problemText(e: HttpErrorResponse): string {
+  const problem = readProblem(e);
+  return Object.values(problem.fields)[0] ?? problem.message;
+}

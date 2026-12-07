@@ -14,6 +14,8 @@ export interface AdminProduct {
   categoryId: number;
   imageUrl: string | null;
   active: boolean;
+  /** Huella de los datos editables (no del stock). Se devuelve al editar: si otro admin cambio el producto, la API responde 409. */
+  version: string;
 }
 
 export interface CreateProduct {
@@ -25,7 +27,10 @@ export interface CreateProduct {
   initialStock: number;
 }
 
-/** El stock no se edita aca: solo con adjustStock, que deja registro en StockMovement. */
+/**
+ * El stock no se edita aca: solo con adjustStock, que deja registro en StockMovement.
+ * version: la del producto que se cargo (AdminProduct.version). Si otro admin lo cambio desde entonces, la API responde 409.
+ */
 export interface UpdateProduct {
   name: string;
   description: string;
@@ -33,6 +38,7 @@ export interface UpdateProduct {
   categoryId: number;
   imageUrl: string | null;
   active: boolean;
+  version: string;
 }
 
 export interface Category {
@@ -75,13 +81,14 @@ export interface CategoryOption {
   path: string;
 }
 
-/** Mismos limites que ProductRules / StockService del backend (la API vuelve a validar todo). */
+/** Mismos limites que ProductRules / SearchText / StockService del backend (la API vuelve a validar todo). */
 export const PRODUCT_LIMITS = {
   name: 150,
   description: 2000,
   imageUrl: 500,
   maxPriceCents: 100_000_000_00,
   maxStock: 100_000,
+  search: 100,
 } as const;
 
 /** /api/v1/admin/products/** (rol admin). El interceptor agrega el Bearer. */

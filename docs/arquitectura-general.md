@@ -1,6 +1,6 @@
 # MercadoYa — Diagrama general de arquitectura
 
-> **Estado:** implementado (revisado el 29/11/2026). Nació como propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega 14/12/2026, 120 h); el 29/11 se corrigió lo que cambió en la implementación (migraciones, mega menú y healthchecks).
+> **Estado:** implementado (revisado el 29/11/2026). Nació como propuesta de diseño (borrador v2, alineada con el Acta de Constitución: entrega antes del 14/12/2026, máximo 80 h; el alcance y sus recortes están en [`alcance-y-justificacion.md`](./alcance-y-justificacion.md)); el 29/11 se corrigió lo que cambió en la implementación (migraciones, mega menú y healthchecks).
 > **Cambios v2:** categorías jerárquicas y filtro por `categoryId` (el filtro se quitó el 04/12: el acta deja fuera los filtros por categoría); `payments` valida JWT contra Keycloak (conexión 12), registro de clientes, seguimiento del pedido por enlace, mapeo de roles/audience y regla del issuer en Docker.
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) · [`catalogo-er.md`](./catalogo-er.md) · [`grpc-pagos.md`](./grpc-pagos.md) · [`keycloak.md`](./keycloak.md) · carpeta `contracts/` (contratos congelados el día 1).
 
@@ -22,7 +22,7 @@
 
 - `api` es un monolito modular: tres módulos (Catálogo, Inventario y Pedidos) con fronteras claras dentro de un mismo despliegue.
 - `worker` y `payments` se separan porque aportan valor técnico concreto: mensajería asíncrona y comunicación gRPC con base de datos propia.
-- Se evita deliberadamente una arquitectura de microservicios completa: el equipo es de 2 personas y el plazo es de 15 días.
+- Se evita deliberadamente una arquitectura de microservicios completa: el equipo es de 2 personas y el plazo es corto (entrega antes del 14/12/2026).
 
 ## 3. Componentes
 

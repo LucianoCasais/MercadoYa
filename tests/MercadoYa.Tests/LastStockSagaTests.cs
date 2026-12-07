@@ -7,7 +7,7 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Dia 12 (pruebas de fallo): la SAGA completa del worker (OrderSagaProcessor) con el stock y los pedidos en PostgreSQL REAL y
+/// Pruebas de fallo: la SAGA completa del worker (OrderSagaProcessor) con el stock y los pedidos en PostgreSQL REAL y
 /// varios mensajes procesandose a la vez, como con dos replicas del worker. El broker queda afuera: aca se prueba la consistencia
 /// del stock cuando todos compiten por lo mismo (reserva atomica, compensacion y idempotencia de punta a punta).
 [Collection("postgres")]

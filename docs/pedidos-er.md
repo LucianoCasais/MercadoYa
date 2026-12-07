@@ -47,6 +47,7 @@ La API valida primero y responde 400 con un mensaje por campo; la tabla es la ú
 | Regla | Dónde | Por qué |
 |---|---|---|
 | `TotalCents > 0` | `Order` | Cada línea cuesta más de 0 y tiene al menos 1 unidad: un pedido por $ 0 solo puede ser un error |
+| `Order.TotalCents` = suma de `UnitPriceCents × Quantity` de sus líneas | API (`CheckoutService`), no la base | Lo calcula la API al crear el pedido con los precios que congela en las líneas (`order.Items.Sum(...)`) y es el importe que se cobra y se devuelve en Pagos. La base solo exige `TotalCents > 0`: comprobar que el total coincide con la suma de otra tabla pide un trigger, y hoy los pedidos solo se crean por el checkout. Lo controla `CheckoutServiceTests` (por ejemplo `480000 × 2 + 520000`) |
 | `Quantity BETWEEN 1 AND 99` | `OrderItem` | 99 es el máximo por producto de `CheckoutService.MaxQuantityPerLine`; un test inserta ese valor y el siguiente para que API y tabla no se separen |
 | `UnitPriceCents > 0` | `OrderItem` | El precio congelado nunca es 0 |
 | Estado y motivo coherentes | `Order` | `Reason` existe si y solo si el pedido está `Rechazado` |

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace MercadoYa.Tests;
 
-/// Dia 9: persistencia de la SAGA contra PostgreSQL real. Lo importante es TryFinalizeAsync: un UPDATE condicional
+/// Persistencia de la SAGA contra PostgreSQL real. Lo importante es TryFinalizeAsync: un UPDATE condicional
 /// (WHERE Status = 'Pendiente') que garantiza que, aunque dos workers procesen el mismo pedido, solo uno lo finaliza.
 [Collection("postgres")]
 [Trait("Category", "Integracion")]

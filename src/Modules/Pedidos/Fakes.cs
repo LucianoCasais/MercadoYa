@@ -1,6 +1,6 @@
 namespace MercadoYa.Modules.Pedidos;
 
-/// FAKE (dia 3): reserva siempre y no toca el stock real. El dia 5 se reemplaza por el cliente real de Inventario.
+/// FAKE: reserva siempre y no toca el stock real. Es el valor inicial de AddPedidosModule; la API y el worker lo reemplazan por HttpStockClient.
 public sealed class FakeStockClient : IStockClient
 {
     public Task<StockReserveOutcome> ReserveAsync(Guid orderId, IReadOnlyList<OrderLineRequest> items, CancellationToken ct) =>
@@ -9,8 +9,8 @@ public sealed class FakeStockClient : IStockClient
     public Task ReleaseAsync(Guid orderId, CancellationToken ct) => Task.CompletedTask;
 }
 
-/// FAKE (dia 3): misma regla de simulacion que el servicio Payments (importes que terminan en 999 centavos se rechazan).
-/// El dia 8 se reemplaza por el cliente gRPC real.
+/// FAKE: misma regla de simulacion que el servicio Payments (importes que terminan en 999 centavos se rechazan).
+/// Lo usan los tests; en la API y el worker lo reemplaza el cliente gRPC real.
 public sealed class FakePaymentGateway : IPaymentGateway
 {
     public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct) =>

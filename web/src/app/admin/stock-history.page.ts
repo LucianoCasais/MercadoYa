@@ -4,6 +4,7 @@ import { Component, OnInit, inject, input, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AdminProductsApi, StockHistory, StockMovement, StockReason } from '../core/admin-products.api';
 import { readProblem } from '../core/problem';
+import { ProductListState } from './product-list-state';
 
 /** Como se lee cada motivo en el panel. */
 const REASONS: Record<StockReason, string> = {
@@ -28,6 +29,7 @@ export class StockHistoryPage implements OnInit {
   private readonly api = inject(AdminProductsApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  protected readonly list = inject(ProductListState);
 
   /** Viene de la ruta :id. */
   readonly id = input.required<string>();

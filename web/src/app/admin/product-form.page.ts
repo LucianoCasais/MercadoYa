@@ -4,6 +4,7 @@ import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, Validatio
 import { Router, RouterLink } from '@angular/router';
 import { AdminProductsApi, CategoryOption, PRODUCT_LIMITS } from '../core/admin-products.api';
 import { readProblem } from '../core/problem';
+import { ProductListState } from './product-list-state';
 
 /** Texto obligatorio que no sea solo espacios (la API recorta y lo rechazaria). */
 const notBlank = (c: AbstractControl<string>): ValidationErrors | null => (c.value?.trim() ? null : { required: true });
@@ -45,6 +46,7 @@ export class ProductFormPage implements OnInit {
   private readonly api = inject(AdminProductsApi);
   private readonly router = inject(Router);
   private readonly fb = inject(NonNullableFormBuilder);
+  protected readonly list = inject(ProductListState);
 
   /** Viene de la ruta :id; no existe en /nuevo. */
   readonly id = input<string>();
@@ -57,10 +59,12 @@ export class ProductFormPage implements OnInit {
   protected readonly error = signal('');
   /** Error de la API sobre un campo puntual (se muestra debajo del campo). */
   protected readonly serverErrors = signal<Record<string, string>>({});
-  /** 409: otro cambio piso el producto mientras se editaba. */
+  /** 409: otro admin cambio el producto mientras se editaba. */
   protected readonly conflict = signal(false);
   /** Stock actual (solo lectura en edicion: se ajusta desde el listado). */
   protected readonly stock = signal(0);
+  /** Version de los datos que se cargaron: se manda al guardar para no pisar el cambio de otro admin. */
+  private version = '';
 
   protected readonly form = this.fb.group({
     name: ['', [notBlank, Validators.maxLength(PRODUCT_LIMITS.name)]],
@@ -114,6 +118,7 @@ export class ProductFormPage implements OnInit {
           active: p.active,
         });
         this.stock.set(p.stock);
+        this.version = p.version;
         this.loading.set(false);
       },
       error: (e: HttpErrorResponse) => {
@@ -139,7 +144,7 @@ export class ProductFormPage implements OnInit {
       if (e['decimals']) return 'Usá como máximo 2 decimales.';
     }
     if (name === 'initialStock') return `Ingresá un entero entre 0 y ${this.limits.maxStock.toLocaleString('es-AR')}.`;
-    if (name === 'imageUrl') return 'Debe ser una URL que empiece con http:// o https://, o una ruta como /img/productos/yerba-mate-1kg.svg';
+    if (name === 'imageUrl') return 'Debe ser una URL que empiece con http:// o https://, o una ruta como /img/productos/yerba-mate-1-kg.svg';
     return 'Valor inválido.';
   }
 
@@ -169,14 +174,14 @@ export class ProductFormPage implements OnInit {
       imageUrl: v.imageUrl.trim() || null,
     };
     const req = this.isEdit
-      ? this.api.update(Number(this.id()), { ...data, active: v.active })
+      ? this.api.update(Number(this.id()), { ...data, active: v.active, version: this.version })
       : this.api.create({ ...data, initialStock: v.initialStock! });
 
     req.subscribe({
-      next: (p) =>
-        void this.router.navigate(['/admin/productos'], {
-          state: { notice: `"${p.name}" ${this.isEdit ? 'se guardó' : 'se creó'} correctamente.` },
-        }),
+      next: (p) => {
+        this.list.notice = `"${p.name}" ${this.isEdit ? 'se guardó' : 'se creó'} correctamente.`;
+        void this.router.navigate(['/admin/productos'], { queryParams: this.list.params() });
+      },
       error: (e: HttpErrorResponse) => {
         this.saving.set(false);
         const problem = readProblem(e);

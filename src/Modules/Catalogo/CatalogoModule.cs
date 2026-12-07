@@ -18,11 +18,11 @@ public sealed class CatalogoDbContext(DbContextOptions<CatalogoDbContext> option
         // translate() de PostgreSQL para la busqueda sin tildes (ver SearchText).
         m.HasDbFunction(typeof(SearchText).GetMethod(nameof(SearchText.Translate))!).HasName("translate").IsBuiltIn();
         m.Entity<Category>(e => { e.ToTable("Category"); e.Property(x => x.Name).HasMaxLength(80); e.HasOne<Category>().WithMany().HasForeignKey(x => x.ParentId); });
+        // Sin xmin como version de fila: la edicion del admin compara su propia version (ProductRules.Version) con la fila bloqueada.
         m.Entity<Product>(e =>
         {
             e.ToTable("Product");
             e.Property(x => x.Name).HasMaxLength(150);
-            e.Property<uint>("xmin").IsRowVersion();      // concurrencia optimista
             e.HasOne<Category>().WithMany().HasForeignKey(x => x.CategoryId);
         });
     }
@@ -34,7 +34,7 @@ public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSi
 
 public static class CatalogoModule
 {
-    public const int MaxSearchLength = 100;
+    public const int MaxSearchLength = SearchText.MaxLength;
 
     /// DbContext del catalogo y su cache. La cache tambien se registra como ICatalogChangeNotifier: el ABM y el modulo
     /// Inventario la invalidan sin conocerla (ver CatalogCache).
@@ -55,8 +55,8 @@ public static class CatalogoModule
             (page, pageSize) = Paging.Normalize(page, pageSize, defaultSize: 12, maxSize: 50);
             // Minusculas y sin tildes: "Café" y "cafe" son la misma busqueda (y comparten la entrada de la cache).
             var term = SearchText.Fold(search?.Trim() ?? "");
-            if (term.Length > MaxSearchLength)
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["search"] = [$"La busqueda admite hasta {MaxSearchLength} caracteres."] });
+            if (SearchText.Problem(term) is { } problem)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["search"] = [problem] });
 
             var (result, hit) = await cache.GetOrCreateAsync($"products|{term}|{page}|{pageSize}", async token =>
             {

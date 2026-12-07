@@ -12,15 +12,18 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/secuencia-checkout-saga.md`](docs/secuencia-checkout-saga.md) | SAGA del checkout: pasos, compensaciones y diagramas de secuencia |
 | [`docs/consistencia-eventual.md`](docs/consistencia-eventual.md) | Qué es consistente, la zona de consistencia eventual y sus garantías |
 | [`docs/mensajeria.md`](docs/mensajeria.md) | RabbitMQ: topología, mensaje, reintentos y cola de mensajes muertos |
+| [`docs/base-de-datos.md`](docs/base-de-datos.md) | Bases, esquemas y dueños, scripts de creación y convención de nombres (con ejemplos de SQL a mano) |
 | [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
 | [`docs/pedidos-er.md`](docs/pedidos-er.md) | ER del esquema `pedidos`: tablas, restricciones, y qué consulta usa cada índice |
 | [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
+| [`docs/contratos.md`](docs/contratos.md) | Contratos entre módulos: gRPC de pagos, mensaje de la cola, endpoints internos de stock y OpenAPI; cómo se versionan |
 | [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
 | [`docs/componentes-spof-cap.md`](docs/componentes-spof-cap.md) | Tabla de componentes del despliegue, puntos únicos de falla (probados) y análisis CAP |
 | [`docs/revision-secretos.md`](docs/revision-secretos.md) | Inventario de secretos, buenas prácticas verificadas, hallazgos y lista para producción |
 | [`docs/pruebas-de-fallo.md`](docs/pruebas-de-fallo.md) | Pruebas automáticas y manuales de caídas y concurrencia |
 | [`docs/verificacion.md`](docs/verificacion.md) | Verificación de los indicadores del acta |
 | [`docs/manual-de-usuario.md`](docs/manual-de-usuario.md) | Guía de uso para clientes y administradores |
+| [`docs/alcance-y-justificacion.md`](docs/alcance-y-justificacion.md) | Alcance del acta, lo que se agregó y por qué, riesgos y exclusiones |
 
 ## Arranque
 
@@ -58,7 +61,7 @@ Al terminar, la tienda queda en http://localhost:3000. Para entrar, los usuarios
 | PostgreSQL | `localhost:5432` | `mercadoya` / `mercadoya_dev` |
 | Payments (gRPC) | `localhost:5003` | Token de servicio de `orders-worker` |
 
-El checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`.
+Con Docker Compose el checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`. Si se corre la API con `dotnet run`, el valor de `appsettings.json` es `Sync`; para el modo asíncrono hay que definir `Checkout__Mode=Async` (y tener RabbitMQ y el worker).
 
 ### Comprobar que anda
 
@@ -146,7 +149,7 @@ Detalle de los flujos, la validación del token y las tareas comunes en [`docs/k
 |---|---|
 | Realm | `mercadoya`, auto-registro habilitado, email como usuario |
 | Roles | `admin` y `cliente` (rol por defecto: `cliente`) |
-| Client `web` | Público, Authorization Code + PKCE (S256), redirect `http://localhost:3000/*` |
+| Client `web` | Público, Authorization Code + PKCE (S256), redirect `http://localhost:3000/*` (y `http://localhost:4200/*` para `ng serve`) |
 | Client `orders-worker` | Confidencial, client credentials (secret de desarrollo en el realm) |
 | Audience | Mapper que agrega `mercadoya-api` al token de ambos clients |
 | Issuer | Fijo en `http://localhost:8081/realms/mercadoya` (`KC_HOSTNAME`); los servicios descubren las claves por `http://keycloak:8080` |
@@ -166,7 +169,7 @@ Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orde
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
 | `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los pedidos Pendiente y los vence a los 15 min; 2 réplicas en Docker | Listo |
 | `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (748 tests, todos correctos el 04/12; cobertura de 95,6 % sin el código generado, medida el 04/12 cuando eran 683) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (796 tests, todos correctos, y cobertura de 96,7 % sin el código generado, medidos el 07/12) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

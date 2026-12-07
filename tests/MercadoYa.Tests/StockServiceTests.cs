@@ -5,7 +5,7 @@ using Xunit;
 namespace MercadoYa.Tests;
 
 /// StockService contra PostgreSQL real: la atomicidad depende del SQL (UPDATE ... WHERE "Stock" >= n, CHECK "Stock" >= 0),
-/// asi que una base en memoria no la probaria. Los tests de concurrencia (dos compras del ultimo stock) son del dia 7.
+/// asi que una base en memoria no la probaria. Los tests de concurrencia (dos compras del ultimo stock) estan en StockConcurrencyTests.
 [Collection("postgres")]
 [Trait("Category", "Integracion")]
 public sealed class StockServiceTests(PostgresFixture pg)

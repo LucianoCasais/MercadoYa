@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { BehaviorSubject, catchError, combineLatest, map, of, switchMap, tap } from 'rxjs';
 import { CartService } from '../core/cart.service';
 import { markCatalogVisible } from '../core/load-time';
-import { readProblem } from '../core/problem';
+import { problemText } from '../core/problem';
 import { Paged, Product, ProductsApi } from '../core/products.api';
 import { MoneyPipe } from '../shared/money.pipe';
 
@@ -60,7 +60,7 @@ export class CatalogPage implements OnInit {
           this.api.list(s.q, s.page).pipe(
             catchError((e: HttpErrorResponse) => {
               // Las fallas transitorias ya se reintentaron (errorInterceptor); aca se explica que paso y se ofrece Reintentar.
-              this.error.set('No pudimos cargar el catálogo. ' + readProblem(e).message);
+              this.error.set('No pudimos cargar el catálogo. ' + problemText(e));
               return of(null);
             }),
           ),
