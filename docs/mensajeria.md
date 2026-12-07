@@ -9,7 +9,7 @@ Cómo viaja un pedido de la `api` al `worker`: topología del broker, formato de
 El checkout publica **un solo tipo de mensaje**, `OrderRequested`, y un worker lo consume para ejecutar la SAGA. La mensajería aporta tres cosas:
 
 - **Desacoplamiento:** la `api` responde `202 Accepted` sin esperar el cobro ni la reserva de stock.
-- **Tolerancia a caídas:** si el worker o `payments` están caídos, el pedido espera en la cola y se procesa cuando vuelven.
+- **Tolerancia a caídas:** si el worker está caído, el pedido espera en la cola y se procesa cuando vuelve. Si `payments` está caído, el worker no puede cobrar: el pedido se rechaza con `PagoNoDisponible` (se libera el stock y se pide la devolución por si el cobro se aplicó) y el cliente puede reintentar la compra.
 - **Escalado:** se agregan réplicas del worker y RabbitMQ reparte los pedidos entre ellas.
 
 ## 2. Topología
@@ -111,7 +111,7 @@ Debería estar **siempre en 0**. Un mensaje allí es un caso que la SAGA no pudo
 | Compensación que no funcionó (no se pudo liberar el stock) | Rechazado, con stock aún reservado | Liberar el stock (operación idempotente) y descartar el mensaje |
 | Base no disponible durante las 5 entregas | Pendiente | Resolver la causa y volver a publicar el mensaje |
 
-Para inspeccionarla: consola de RabbitMQ (`http://localhost:15672`, usuario `mercadoya`; contraseña de desarrollo en el compose) → **Queues** → `orders.dead` → **Get messages**. Para volver a publicar un mensaje: **Exchanges** → `orders` → **Publish message**, con routing key `order.requested` y el JSON original. Es seguro repetirlo por la idempotencia. El procedimiento completo con ejemplos está en [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#3-cómo-leer-ordersdead).
+Para inspeccionarla: consola de RabbitMQ (`http://localhost:15672`, usuario `mercadoya`; contraseña de desarrollo en el compose) → **Queues** → `orders.dead` → **Get messages**. Para volver a publicar un mensaje: **Exchanges** → `orders` → **Publish message**, con routing key `order.requested` y el JSON original. Es seguro repetirlo por la idempotencia. El procedimiento completo con ejemplos está en [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#4-cómo-leer-ordersdead).
 
 ## 9. Operación y diagnóstico
 

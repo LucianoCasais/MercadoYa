@@ -47,10 +47,28 @@ export class CartService {
     if ((current?.quantity ?? 0) >= limit) return false;
     this.update((lines) =>
       current
-        ? lines.map((l) => (l.productId === p.id ? { ...l, quantity: l.quantity + 1, stock: p.stock } : l))
+        ? lines.map((l) => (l.productId === p.id ? { ...l, name: p.name, priceCents: p.priceCents, quantity: l.quantity + 1, stock: p.stock } : l))
         : [...lines, { productId: p.id, name: p.name, priceCents: p.priceCents, quantity: 1, stock: p.stock }],
     );
     return true;
+  }
+
+  /**
+   * Actualiza precio, nombre y stock de las lineas con lo que hoy tiene el catalogo (el carrito guarda el precio de cuando se agrego el
+   * producto y puede haber cambiado). Si el stock bajo por debajo de la cantidad, la cantidad se ajusta. Devuelve true si algun precio cambio.
+   */
+  refreshPrices(current: { id: number; name: string; priceCents: number; stock: number }[]): boolean {
+    let changed = false;
+    this.update((lines) =>
+      lines.map((l) => {
+        const p = current.find((c) => c.id === l.productId);
+        if (!p) return l;
+        if (p.priceCents !== l.priceCents) changed = true;
+        const next = { ...l, name: p.name, priceCents: p.priceCents, stock: p.stock };
+        return { ...next, quantity: Math.max(1, Math.min(l.quantity, limitOf(next))) };
+      }),
+    );
+    return changed;
   }
 
   increase(productId: number): boolean {

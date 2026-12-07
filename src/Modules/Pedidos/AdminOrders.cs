@@ -161,6 +161,9 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
 
         if (to == OrderStatus.Cancelado)
         {
+            // Desde la devolucion hasta el commit no se usa el token de la request: si el admin cierra la pestaña a mitad de camino, la
+            // plata ya devuelta quedaria con el pedido todavia Confirmado (el rollback descartaria el cambio). Cada llamada tiene su timeout.
+            ct = CancellationToken.None;
             if (await RefundAsync(order, ct) is { } refundFailure) return refundFailure;
 
             try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, ct); }

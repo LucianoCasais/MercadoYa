@@ -22,6 +22,8 @@ export class App {
   protected readonly term = signal('');
   private pushed = '';
   private timer?: ReturnType<typeof setTimeout>;
+  /** Pantalla en la que se estaba escribiendo: si el usuario ya se fue a otra (por ejemplo al Carrito), la busqueda pendiente se descarta. */
+  private typedOn = '';
 
   constructor() {
     effect(() => {
@@ -32,8 +34,11 @@ export class App {
 
   protected onInput(value: string): void {
     this.term.set(value);
+    this.typedOn = this.nav.url();
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.search(), 300);
+    this.timer = setTimeout(() => {
+      if (this.nav.url() === this.typedOn) this.search();   // sin esto, tocar "Carrito" justo despues de escribir volvia al catalogo
+    }, 300);
   }
 
   /** Busca por texto y vuelve a la primera pagina. */

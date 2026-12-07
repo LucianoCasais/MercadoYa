@@ -85,7 +85,7 @@ public class AdminOrderServiceTests
         }
     }
 
-    private sealed class ScriptedStock(bool failRelease = false, bool timeoutOnRelease = false, Task? gate = null) : IStockClient
+    private sealed class ScriptedStock(bool failRelease = false, bool timeoutOnRelease = false, Task? gate = null, Action? onRelease = null) : IStockClient
     {
         public int Releases { get; private set; }
         public StockReleaseReason? LastReason { get; private set; }
@@ -99,6 +99,7 @@ public class AdminOrderServiceTests
         public async Task ReleaseAsync(Guid orderId, CancellationToken ct)
         {
             Releases++;
+            onRelease?.Invoke();
             if (gate is not null) await gate;   // deja la liberacion "en curso" para probar dos cambios a la vez
             ct.ThrowIfCancellationRequested();
             // Timeout del HttpClient (5 s): llega como TaskCanceledException aunque nadie haya cancelado la request.
@@ -107,7 +108,7 @@ public class AdminOrderServiceTests
         }
     }
 
-    private sealed class ScriptedRefunds(RefundOutcome outcome = RefundOutcome.Refunded, bool throws = false) : IPaymentRefunds
+    private sealed class ScriptedRefunds(RefundOutcome outcome = RefundOutcome.Refunded, bool throws = false, Action? onCall = null) : IPaymentRefunds
     {
         public int Calls { get; private set; }
         public Guid? LastOrderId { get; private set; }
@@ -115,6 +116,7 @@ public class AdminOrderServiceTests
         public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
         {
             Calls++; LastOrderId = orderId; LastAmount = amountCents;
+            onCall?.Invoke();
             ct.ThrowIfCancellationRequested();
             if (throws) throw new InvalidOperationException("pagos roto");
             return Task.FromResult(outcome);
@@ -230,12 +232,17 @@ public class AdminOrderServiceTests
     }
 
     [Fact]
-    public async Task Si_cancela_quien_llama_la_cancelacion_se_propaga_y_no_se_registra_como_fallo_de_stock()
+    public async Task Si_el_cliente_se_desconecta_al_liberar_el_stock_la_cancelacion_igual_se_completa()
     {
+        // La devolucion ya se hizo: cortar aca dejaria la plata devuelta y el pedido todavia Confirmado.
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
-        using var cts = new CancellationTokenSource(); cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", cts.Token, note: "Motivo de prueba"));
-        Assert.Equal(OrderStatus.Confirmado, o.Status);
+        using var cts = new CancellationTokenSource();
+        var stock = new ScriptedStock(onRelease: cts.Cancel);
+        var r = await Svc(repo, stock, new ScriptedRefunds()).ChangeStatusAsync(o.Id, "Cancelado", cts.Token, note: "Motivo de prueba");
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(OrderStatus.Cancelado, o.Status);
+        Assert.Equal(1, repo.Saves);
     }
 
     // ---- cancelacion con devolucion del cobro ----
@@ -324,13 +331,32 @@ public class AdminOrderServiceTests
     }
 
     [Fact]
-    public async Task Si_cancela_quien_llama_durante_la_devolucion_se_propaga_y_el_pedido_no_cambia()
+    public async Task Si_el_cliente_se_desconecta_durante_la_devolucion_la_cancelacion_igual_se_completa()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        using var cts = new CancellationTokenSource();
+        var stock = new ScriptedStock();
+        var refunds = new ScriptedRefunds(onCall: cts.Cancel);   // el admin cierra la pestaña justo cuando se pide la devolucion
+        var r = await Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Cancelado", cts.Token, note: "Motivo de prueba");
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(OrderStatus.Cancelado, o.Status);
+        Assert.Equal(1, refunds.Calls);
+        Assert.Equal(1, stock.Releases);
+        Assert.Equal(1, repo.Saves);   // commit hecho: no queda cobro devuelto con el pedido Confirmado
+    }
+
+    [Fact]
+    public async Task Si_el_token_ya_esta_cancelado_al_empezar_no_se_toca_ni_el_cobro_ni_el_stock()
     {
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
         using var cts = new CancellationTokenSource(); cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            Svc(repo, new ScriptedStock(), new ScriptedRefunds()).ChangeStatusAsync(o.Id, "Cancelado", cts.Token, note: "Motivo de prueba"));
+        var stock = new ScriptedStock(); var refunds = new ScriptedRefunds();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Cancelado", cts.Token, note: "Motivo de prueba"));
+
         Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.Equal(0, refunds.Calls);
+        Assert.Equal(0, stock.Releases);
     }
 
     // ---- entrega y contacto ----

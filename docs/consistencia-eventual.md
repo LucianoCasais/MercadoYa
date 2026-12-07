@@ -93,4 +93,4 @@ En términos de CAP, para el stock y el cobro prioriza **consistencia** sobre di
 | **Compensación que nunca funciona** | El pedido queda Rechazado y el stock reservado; el mensaje queda en `orders.dead` a la vista | Liberar a mano (misma operación idempotente) y descartar el mensaje |
 | **Caché del catálogo en memoria de una sola `api`** | Con varias réplicas de la `api` el catálogo podría mostrar datos de hasta 60 s atrás | Caché distribuida o invalidación por mensaje. Hoy hay una sola réplica de `api` |
 
-La cola `orders.dead` debería estar siempre en 0. Cómo leerla: [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#3-cómo-leer-ordersdead).
+La cola `orders.dead` debería estar siempre en 0. Cómo leerla: [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#4-cómo-leer-ordersdead).

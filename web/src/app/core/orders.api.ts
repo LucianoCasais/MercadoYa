@@ -49,9 +49,13 @@ export interface Order {
 export class OrdersApi {
   private readonly http = inject(HttpClient);
 
-  /** Crea el pedido. La misma Idempotency-Key devuelve el mismo pedido (no se duplica ante un doble clic o un reintento). */
-  create(items: { productId: number; quantity: number }[], delivery: DeliveryData, idempotencyKey: string): Observable<Order> {
-    const body = { items, ...delivery, deliveryAddress: delivery.deliveryMethod === 'Envio' ? delivery.deliveryAddress : null };
+  /**
+   * Crea el pedido. La misma Idempotency-Key devuelve el mismo pedido (no se duplica ante un doble clic o un reintento).
+   * expectedTotalCents es el total que el cliente tiene en pantalla: si los precios cambiaron la API responde 409 (code PriceChanged)
+   * en vez de cobrar otra cosa.
+   */
+  create(items: { productId: number; quantity: number }[], delivery: DeliveryData, idempotencyKey: string, expectedTotalCents?: number): Observable<Order> {
+    const body = { items, ...delivery, deliveryAddress: delivery.deliveryMethod === 'Envio' ? delivery.deliveryAddress : null, expectedTotalCents };
     return this.http.post<Order>(`${CONFIG.apiUrl}/api/v1/orders`, body, { headers: { 'Idempotency-Key': idempotencyKey } });
   }
 

@@ -1,11 +1,13 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, inject, signal } from '@angular/core';
+import { catchError, forkJoin, of } from 'rxjs';
 import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, ValidationErrors } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { CartService } from '../core/cart.service';
 import { CheckoutDraft } from '../core/checkout-draft';
 import { DELIVERY_LIMITS, DeliveryMethod, OrdersApi, deliveryLabel } from '../core/orders.api';
+import { Product, ProductsApi } from '../core/products.api';
 import { charLength } from '../core/text-length';
 import { CheckoutSteps } from '../shared/checkout-steps';
 import { MoneyPipe } from '../shared/money.pipe';
@@ -53,6 +55,7 @@ export class CheckoutPage {
   protected readonly cart = inject(CartService);
   protected readonly auth = inject(AuthService);
   private readonly api = inject(OrdersApi);
+  private readonly products = inject(ProductsApi);
   private readonly router = inject(Router);
   private readonly fb = inject(NonNullableFormBuilder);
   private readonly draft = inject(CheckoutDraft);
@@ -76,6 +79,7 @@ export class CheckoutPage {
     const saved = this.draft.get(this.auth.userId());
     const proposed = this.auth.email();
     this.form.patchValue(saved ?? { contactEmail: EMAIL_SHAPE.test(proposed) ? proposed : '' });
+    if (this.cart.count()) this.refreshPrices(false);   // los precios del carrito pueden estar viejos: se actualizan antes de confirmar
     // La direccion solo se exige con Envio: al cambiar la forma de entrega se vuelve a validar.
     this.form.controls.deliveryMethod.valueChanges.subscribe(() => this.form.controls.deliveryAddress.updateValueAndValidity());
     this.form.valueChanges.subscribe(() => {
@@ -157,7 +161,7 @@ export class CheckoutPage {
     };
     // Se guardan por si el pedido es rechazado y el cliente reintenta (ver CheckoutDraft).
     this.draft.hold(this.auth.userId(), { ...delivery, deliveryAddress: v.deliveryAddress.trim() });
-    this.api.create(items, delivery, this.idempotencyKey).subscribe({
+    this.api.create(items, delivery, this.idempotencyKey, this.cart.totalCents()).subscribe({
       next: (order) => {
         // Si el pedido fue rechazado el carrito se conserva; si no, ya se compro. Los datos de entrega se guardan mientras el pedido siga
         // Pendiente (la API responde 202 y el rechazo, si llega, se ve despues en el seguimiento): los descarta la pagina del pedido
@@ -168,10 +172,27 @@ export class CheckoutPage {
         void this.router.navigate(['/tienda/pedido', order.id]);
       },
       error: (e: HttpErrorResponse) => {
+        if (e.status === 409 && e.error?.code === 'PriceChanged') {
+          // No se creo ningun pedido (la clave sigue libre): se muestran los precios de hoy y el cliente confirma de nuevo.
+          this.refreshPrices(true);
+          return;
+        }
         if (e.status === 503 || e.status === 409) this.idempotencyKey = newKey();
         this.error.set(this.message(e));
         this.sending.set(false);
       },
+    });
+  }
+
+  /** Trae los precios de hoy de los productos del carrito (el carrito guarda los de cuando se agregaron) y actualiza los totales. */
+  private refreshPrices(afterConflict: boolean): void {
+    const ids = this.cart.lines().map((l) => l.productId);
+    if (!ids.length) { this.sending.set(false); return; }
+    forkJoin(ids.map((id) => this.products.get(id).pipe(catchError(() => of(null))))).subscribe((found) => {
+      const changed = this.cart.refreshPrices(found.filter((p): p is Product => p !== null));
+      if (changed || afterConflict)
+        this.error.set('Los precios cambiaron desde que armaste el pedido. Revisá el total actualizado y confirmá de nuevo.');
+      this.sending.set(false);
     });
   }
 
