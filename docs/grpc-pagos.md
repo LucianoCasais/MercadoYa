@@ -146,11 +146,31 @@ Tabla de la base `payments` ([`infra/postgres/init/04-payments-schema.sql`](../i
 
 `Rechazado`, `Reembolsado` y `Anulado` son finales. Un `ChargeOrder` posterior del mismo pedido responde `RECHAZADO` (`CobroReembolsado` o `PedidoAnulado`) sin cambiar el registro, y repetir una devolución no cambia nada (sección 3.2).
 
+### 5.2 Preparación al arrancar
+
+Lo primero que hace un servicio recién arrancado es lo más caro: armar el modelo de EF Core, abrir la conexión a la base y bajar las claves de Keycloak para validar el token. Antes lo pagaba el primer cobro. El 05/12 esa primera llamada llegó a tardar 5,6 s, más que los 5 s del timeout por intento (sección 4), y una compra salió `PagoNoDisponible` con Payments sano. Desde el 07/12 lo hace `PaymentsWarmup` al arrancar:
+
+| Situación | Qué pasa |
+|---|---|
+| Arranque normal | Se prepara **antes** de que Kestrel empiece a escuchar (tarda alrededor de 1,3 s). El primer cobro ya encuentra todo listo |
+| Keycloak o la base no responden | El intento se corta a los 10 s como máximo. El servicio arranca igual, pero sin estar listo: `/health/live` responde 200 y `/health/ready` 503, con el check `payments-warmup` en `Unhealthy`. El log dice qué dependencia falta |
+| La dependencia vuelve | La preparación se repite cada 3 s en segundo plano y, cuando sale bien, `/health/ready` pasa a 200. No hay que reiniciar nada |
+
+- **Qué ejecuta en la base:** las mismas consultas que un cobro y una devolución (buscar, insertar y actualizar), sobre un pedido que no existe y dentro de una transacción que siempre se deshace. No queda ningún registro en `PaymentRecord`.
+- **Por qué importa el 503:** en Docker Compose el worker espera a que Payments esté `healthy`, así que con `docker compose up` no le manda cobros hasta que terminó de prepararse.
+- **Qué no resuelve:** mientras Payments está apagado o arrancando, los cobros siguen dependiendo de los reintentos y del circuit breaker (sección 4).
+
+| Primera llamada después de arrancar (07/12, medida desde el host) | Antes | Con la preparación |
+|---|---|---|
+| Reiniciando solo Payments (5 veces) | 1,07 a 1,28 s | 0,14 a 0,16 s |
+| Deteniendo y arrancando todo el sistema (2 veces) | No se midió con este método (el 05/12, en los logs: 3,2 a 5,6 s) | 0,16 y 0,21 s |
+
 ## 6. Cómo probarlo
 
 | Qué | Cómo |
 |---|---|
 | Contrato, autenticación e idempotencia | `PaymentsGrpcTests`, con un servidor real y PostgreSQL descartable. Cubre: cobro y repetición, importe terminado en 999, datos inválidos, otro importe, base caída, y tokens ausentes, vencidos, de otro client, de otro emisor, de otra audiencia o firmados con otra clave. De la devolución: devolución y repetición, sin cobro (y el cobro posterior rechazado), cobro rechazado, otro importe, datos inválidos, sin token o de otro client, y base caída |
+| Preparación al arrancar | `PaymentsWarmupTests`: queda listo sin dejar registros, se prepara antes que el servidor, el primer cobro no vuelve a pedir las claves, y arranca sin estar listo si Keycloak está caído o no contesta (y se recupera solo) o si falta la base |
 | Reglas de cobro y devolución contra la base | `PaymentProcessorTests`: estados y fechas guardados, devolver dos veces, cobrar un pedido devuelto, 20 devoluciones simultáneas (devuelve una sola) y `Cobro_y_devolucion_simultaneos_nunca_dejan_la_plata_cobrada`, que repite 40 veces un cobro y una devolución simultáneos con distinto orden de llegada |
 | Traducción de códigos y resiliencia | `GrpcPaymentGatewayTests` (cliente real contra el servidor, también para la devolución) y `ResilienceTests`: reintentos, timeout por intento, breaker que se abre y se cierra, y errores que no se reintentan |
 | Con el sistema levantado | Comprar un producto de $ 9,99 → `Rechazado (PagoFallido)`. Con `docker compose stop payments` → `Rechazado (PagoNoDisponible)` y el stock vuelve (checklist E2E, puntos 5 y 11) |

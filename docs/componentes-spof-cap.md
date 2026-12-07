@@ -10,7 +10,7 @@
 | **web** | Angular 22 compilado y servido por `nginx:1.27-alpine` (gzip) | 3000 → 80 | 1 | No | api iniciada | Ninguno: el carrito vive en el navegador | 9 MB | Ambos |
 | **api** | .NET 10 (`aspnet:10.0`), REST `/api/v1` | 5001 → 8080 | 1 | `/health/ready` (base de datos) | postgres, keycloak y rabbitmq *healthy* | Ninguno; caché del catálogo en memoria (60 s) | 50 MB | A y B |
 | **worker** | .NET 10, `BackgroundService` | — | **2** | No | api, payments, postgres y rabbitmq *healthy* | Ninguno; token de servicio en memoria | 19 MB cada una | B |
-| **payments** | .NET 10, gRPC sobre HTTP/2 | 5003 → 8081 (health en 8080, solo interno) | 1 | `/health/ready` (su base) | postgres y keycloak *healthy* | Ninguno: sus datos están en la base `payments` | 36 MB | A |
+| **payments** | .NET 10, gRPC sobre HTTP/2 | 5003 → 8081 (health en 8080, solo interno) | 1 | `/health/ready` (su base y la preparación al arrancar) | postgres y keycloak *healthy* | Ninguno: sus datos están en la base `payments` | 36 MB | A |
 | **keycloak** | `quay.io/keycloak/keycloak:26.0`, `start-dev` | 8081 → 8080 (health en 9000, interno) | 1 | `/health/ready` | postgres *healthy* | Usuarios, sesiones y claves, en la base `keycloak` | 464 MB | A |
 | **rabbitmq** | `rabbitmq:4-management` | 5672 (AMQP) y 15672 (consola) | 1 | `rabbitmq-diagnostics ping` | — | Colas quorum `orders` y `orders.dead` (volumen `rabbitdata`) | 158 MB | B |
 | **postgres** | `postgres:16` | 5432 | 1 | `pg_isready` | — | Bases `mercadoya`, `payments` y `keycloak` (volumen `pgdata`) | 58 MB | Ambos |

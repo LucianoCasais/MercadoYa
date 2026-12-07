@@ -9,13 +9,13 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4), y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar, y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (04/12) | **95,6 %** de líneas y 91 % de ramas. Contando el código generado: 76,9 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E y prueba exploratoria | Ninguno crítico. De los ocho hallazgos (ninguno crítico) hay siete corregidos y uno abierto: la primera llamada a Payments después de arrancar (sección 4) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E y prueba exploratoria | Ninguno crítico. Los ocho hallazgos (ninguno crítico) están corregidos; el último, la primera llamada lenta a Payments, el 07/12 (sección 4) |
 
 ### Cobertura por proyecto (04/12/2026, 683 tests)
 
@@ -31,7 +31,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s). El 05/12, con el control del carácter NUL y de los largos en el catálogo (sección 4), pasó a **771 tests, todos correctos** (1 m 23 s), y con las correcciones de la prueba exploratoria del mismo día (sección 4.1), a **782 tests, todos correctos** (34 s). Por último, con la corrección del ítem nulo y del desbordamiento de cantidades en `POST /orders` y el test del doble clic contra PostgreSQL real (sección 4), la suite pasó a **787 tests, todos correctos** (51,7 s). **La cobertura no se volvió a medir después de los 683**, así que la tabla de arriba sigue siendo la de ese día. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s). El 05/12, con el control del carácter NUL y de los largos en el catálogo (sección 4), pasó a **771 tests, todos correctos** (1 m 23 s), y con las correcciones de la prueba exploratoria del mismo día (sección 4.1), a **782 tests, todos correctos** (34 s). Por último, con la corrección del ítem nulo y del desbordamiento de cantidades en `POST /orders` y el test del doble clic contra PostgreSQL real (sección 4), la suite pasó a **787 tests, todos correctos** (51,7 s). El 07/12, con la preparación de Payments al arrancar (sección 4), a **793 tests, todos correctos** (49 s). **La cobertura no se volvió a medir después de los 683**, así que la tabla de arriba sigue siendo la de ese día. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 05/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores). La corrida anterior, la primera después de reconstruir, dio 35 de 36: el punto 14 salió `PagoNoDisponible` por el hallazgo abierto de la sección 4.
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 07/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores y Payments recién reiniciado). El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -141,7 +141,7 @@ Lo visual que el script no puede mostrar, comprobado a mano en `http://localhost
 
 ## 4. Hallazgos
 
-Queda un hallazgo abierto, de gravedad menor (el último de la tabla).
+No queda ninguno abierto.
 
 | Hallazgo | Gravedad | Estado |
 |---|---|---|
@@ -152,7 +152,7 @@ Queda un hallazgo abierto, de gravedad menor (el último de la tabla).
 | Un precio mayor al máximo ($ 100.000.000) se rechazaba con "El precio debe ser mayor a 0." | Menor | Corregido el 05/12: mensaje propio ("El precio admite hasta $ 100.000.000."). Test en `ProductRulesTests` |
 | `POST /api/v1/orders` con `"items": [null]` respondía 500 (`NullReferenceException` al leer el producto de una línea nula). Lo encontró Luciano al revisar la parte de Pedidos | Menor | Corregido el 05/12: `CheckoutService.Normalize` rechaza la línea vacía con 400. Tests unitarios y de API |
 | Dos líneas del mismo producto con cantidad 2147483647 respondían 500: la suma de cantidades desbordaba un `int` (`OverflowException`). Se encontró al corregir el anterior | Menor | Corregido el 05/12: las cantidades se suman como `long` y se compara con el máximo por producto (99), así que responde 400. Tests unitarios y de API |
-| La primera llamada a Payments después de que arranca tarda de 3,2 a 5,6 s (05/12; las siguientes, milisegundos). Si pasa de 5 s, el timeout por intento la corta, la prueba del circuit breaker falla y el breaker queda abierto 30 s más, así que las compras de ese rato salen `PagoNoDisponible`. Pasó una vez en el punto 14 de la checklist, en la primera corrida después de reconstruir | Menor | **Abierto.** Propuesta: que Payments se prepare al arrancar (modelo de EF, conexión a la base y claves de Keycloak) antes de declararse listo |
+| La primera llamada a Payments después de que arrancaba tardaba de 3,2 a 5,6 s (05/12; las siguientes, milisegundos). Si pasaba de 5 s, el timeout por intento la cortaba, la prueba del circuit breaker fallaba y el breaker quedaba abierto 30 s más, así que las compras de ese rato salían `PagoNoDisponible`. Pasó una vez en el punto 14 de la checklist, en la primera corrida después de reconstruir | Menor | Corregido el 07/12: Payments se prepara al arrancar (modelo de EF Core, conexión a la base y claves de Keycloak) antes de empezar a escuchar, y `/health/ready` responde 503 hasta que termina (`PaymentsWarmup`, [grpc-pagos.md](grpc-pagos.md), sección 5.2). Medido con el mismo programa y la máquina sin otra carga: la primera llamada bajó de 1,07–1,28 s a 0,14–0,16 s (5 reinicios de cada versión), y dio 0,16 y 0,21 s después de detener y arrancar todo el sistema. Tests en `PaymentsWarmupTests`; también se arrancó con Keycloak y con PostgreSQL apagados |
 
 ### 4.1 Prueba exploratoria (05/12/2026)
 
