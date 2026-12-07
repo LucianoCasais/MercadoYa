@@ -1,10 +1,10 @@
-<nav class="crumb"><a routerLink="/admin/productos">← Productos</a></nav>
+<nav class="crumb"><a routerLink="/admin/productos" [queryParams]="list.params()">← Productos</a></nav>
 <h1>{{ isEdit ? 'Editar producto' : 'Nuevo producto' }}</h1>
 
 @if (notFound()) {
   <div class="empty card">
     <h2>Producto no encontrado</h2>
-    <a class="btn" routerLink="/admin/productos">Volver al listado</a>
+    <a class="btn" routerLink="/admin/productos" [queryParams]="list.params()">Volver al listado</a>
   </div>
 } @else if (loading()) {
   <div class="card skel" aria-busy="true"></div>
@@ -77,7 +77,7 @@
     }
 
     <div class="nav">
-      <a class="btn o" routerLink="/admin/productos">Cancelar</a>
+      <a class="btn o" routerLink="/admin/productos" [queryParams]="list.params()">Cancelar</a>
       <button class="btn" type="submit" [disabled]="saving()">{{ saving() ? 'Guardando…' : isEdit ? 'Guardar cambios' : 'Crear producto' }}</button>
     </div>
   </form>

@@ -9,29 +9,29 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar, y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
-| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (04/12) | **95,6 %** de líneas y 91 % de ramas. Contando el código generado: 76,9 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E y prueba exploratoria | Ninguno crítico. Los ocho hallazgos (ninguno crítico) están corregidos; el último, la primera llamada lenta a Payments, el 07/12 (sección 4) |
+| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (07/12) | **96,7 %** de líneas y 91,6 % de ramas. Contando el código generado: 78,3 % |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria y prueba general (secciones 4.1 y 4.2) | Ninguno crítico. De los catorce hallazgos hay diez corregidos y cuatro abiertos, todos en Pedidos y la tienda: dos de gravedad media y dos menores (sección 4) |
 
-### Cobertura por proyecto (04/12/2026, 683 tests)
+### Cobertura por proyecto (07/12/2026, 796 tests)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
 | Inventario / Shared | 100 % | 100 % |
-| Payments | 99,3 % | 46,4 % |
-| Catálogo | 96,6 % | 90,2 % |
-| Pedidos | 95,8 % | 75,2 % |
-| API | 93,6 % | 93,6 % |
-| Worker | 76,1 % | 76,1 % |
-| **Total** | **95,6 %** (91 % de ramas) | 76,9 % (72,9 % de ramas) |
+| Payments | 99 % | 50,2 % |
+| Catálogo | 98,8 % | 91,2 % |
+| API | 98,5 % | 98,5 % |
+| Pedidos | 96,8 % | 76 % |
+| Worker | 76 % | 76 % |
+| **Total** | **96,7 %** (91,6 % de ramas) | 78,3 % (74,3 % de ramas) |
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: 683 tests, todos correctos (04/12, después de hacer obligatorio el secreto de `orders-worker` y de agregar el reintento del token de Keycloak); la tabla se midió con esos mismos 683. Después, el 04/12, se corrigieron los largos de texto, el orden de la cancelación y el bloqueo del worker, y la suite pasó a **748 tests, todos correctos** (`dotnet test`, 45,7 s). El 05/12, con el control del carácter NUL y de los largos en el catálogo (sección 4), pasó a **771 tests, todos correctos** (1 m 23 s), y con las correcciones de la prueba exploratoria del mismo día (sección 4.1), a **782 tests, todos correctos** (34 s). Por último, con la corrección del ítem nulo y del desbordamiento de cantidades en `POST /orders` y el test del doble clic contra PostgreSQL real (sección 4), la suite pasó a **787 tests, todos correctos** (51,7 s). El 07/12, con la preparación de Payments al arrancar (sección 4), a **793 tests, todos correctos** (49 s). **La cobertura no se volvió a medir después de los 683**, así que la tabla de arriba sigue siendo la de ese día. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`):
+Total: **796 tests, todos correctos** (07/12/2026, `dotnet test`, 50 s). La tabla se midió ese día con esos mismos tests. La medición anterior era del 04/12 (683 tests, 95,6 %); los 113 que se sumaron desde entonces cubren las correcciones de la sección 4, los largos de texto, el orden de la cancelación y el bloqueo del worker. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`; si quedó una carpeta `coverage/raw` de antes, hay que borrarla, porque junta todas las corridas que encuentra):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -87,7 +87,7 @@ Los endpoints internos del worker (`POST /internal/v1/stock/reservations`, `.../
 
 ## 2. Arranque desde cero
 
-`docker compose down -v` y `docker compose up -d --build`: todo levantó sano en 63 s (27/11; el 25/11, 53 s), con las 2 réplicas del worker y la web en `http://localhost:3000`. Nació solo:
+`docker compose down -v` y `docker compose up -d --build`: todo levantó sano en 63 s (27/11; el 25/11, 53 s; el 07/12, 46 s con la construcción en caché), con las 2 réplicas del worker y la web en `http://localhost:3000`. Nació solo:
 
 - Base `mercadoya`: 6 tablas, 24 productos y 126 categorías. Base `payments`: su tabla.
 - Keycloak: realm `mercadoya`.
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 07/12/2026, 36 de 36 OK (sobre el sistema reconstruido con `docker compose up -d --build`, con los datos de las corridas anteriores y Payments recién reiniciado). El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 07/12/2026, 36 de 36 OK, tanto sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores como sobre uno creado desde cero. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -141,7 +141,7 @@ Lo visual que el script no puede mostrar, comprobado a mano en `http://localhost
 
 ## 4. Hallazgos
 
-No queda ninguno abierto.
+Quedan cuatro abiertos, ninguno crítico y todos en Pedidos y la tienda: son los últimos de la tabla.
 
 | Hallazgo | Gravedad | Estado |
 |---|---|---|
@@ -153,6 +153,12 @@ No queda ninguno abierto.
 | `POST /api/v1/orders` con `"items": [null]` respondía 500 (`NullReferenceException` al leer el producto de una línea nula). Lo encontró Luciano al revisar la parte de Pedidos | Menor | Corregido el 05/12: `CheckoutService.Normalize` rechaza la línea vacía con 400. Tests unitarios y de API |
 | Dos líneas del mismo producto con cantidad 2147483647 respondían 500: la suma de cantidades desbordaba un `int` (`OverflowException`). Se encontró al corregir el anterior | Menor | Corregido el 05/12: las cantidades se suman como `long` y se compara con el máximo por producto (99), así que responde 400. Tests unitarios y de API |
 | La primera llamada a Payments después de que arrancaba tardaba de 3,2 a 5,6 s (05/12; las siguientes, milisegundos). Si pasaba de 5 s, el timeout por intento la cortaba, la prueba del circuit breaker fallaba y el breaker quedaba abierto 30 s más, así que las compras de ese rato salían `PagoNoDisponible`. Pasó una vez en el punto 14 de la checklist, en la primera corrida después de reconstruir | Menor | Corregido el 07/12: Payments se prepara al arrancar (modelo de EF Core, conexión a la base y claves de Keycloak) antes de empezar a escuchar, y `/health/ready` responde 503 hasta que termina (`PaymentsWarmup`, [grpc-pagos.md](grpc-pagos.md), sección 5.2). Medido con el mismo programa y la máquina sin otra carga: la primera llamada bajó de 1,07–1,28 s a 0,14–0,16 s (5 reinicios de cada versión), y dio 0,16 y 0,21 s después de detener y arrancar todo el sistema. Tests en `PaymentsWarmupTests`; también se arrancó con Keycloak y con PostgreSQL apagados |
+| Cancelar un pedido de varios productos mientras otros clientes compraban los mismos podía responder 503. La reserva bloquea los productos en orden de id, pero la devolución los bloqueaba en el orden en que los encontraba: una compra y una cancelación podían quedar esperándose entre sí y PostgreSQL cortaba una (interbloqueo, error 40P01). El pedido seguía Confirmado con el cobro ya devuelto hasta que el admin reintentaba, y alguna compra válida salía `StockNoDisponible`. Con todos los pedidos sobre los mismos 6 productos fallaron entre 1 de 180 y 5 de 60 cancelaciones (1 cancelación y 4 compras a la vez), entre 19 y 32 de 80 (2 y 6) y hasta 48 de 80 (8 y 14) | Media | Corregido el 07/12: la devolución bloquea los productos en el mismo orden que la reserva (`StockService.ReleaseAsync`; [catalogo-er.md](catalogo-er.md), sección 4). Test contra PostgreSQL real en `StockConcurrencyTests` (24 cancelaciones y 24 compras a la vez), que con la sentencia anterior falló en las 8 corridas. Con la API levantada se repitieron las mismas cargas y otras mayores (hasta 12 cancelaciones y 20 compras a la vez): 900 cancelaciones, todas 200, y ningún interbloqueo en el log de PostgreSQL |
+| Detalles del panel de productos y de la tienda. En el panel: al guardar, cancelar o volver del historial se perdían la búsqueda y la página; **Productos** en el menú no quitaba la búsqueda; si una búsqueda tardaba, su respuesta pisaba a la de la siguiente; el aviso "se creó correctamente" volvía al recargar; el error del ajuste de stock seguía a la vista al corregir el número, y el ejemplo de imagen no existía. Buscar más de 100 caracteres decía "Revisá los datos marcados", y una página de la tienda que no existe decía que no había productos a la venta | Menor | Corregido el 07/12: el listado se guía por la URL, como la tienda, y el formulario y el historial vuelven a la misma búsqueda y página; los mensajes dicen qué pasó y cómo seguir. Comprobado en Edge con un recorrido automático (35 comprobaciones del listado y 54 del panel completo). El ejemplo de imagen tiene un test que comprueba que el archivo existe |
+| El cliente confirma un total y se le cobra otro si el precio cambia con el producto en el carrito: el carrito guarda el precio del momento en que se agregó y la API cobra el actual, sin avisar | Media | **Abierto** (Pedidos) |
+| La cancelación no es todo o nada: se devuelve el cobro y después se libera el stock y se confirma el cambio. Si en el medio se corta la conexión del admin o falla la devolución del stock, el pedido sigue Confirmado con el cobro devuelto, y se lo puede marcar Entregado. Reintentar la cancelación lo deja bien | Media | **Abierto** (Pedidos) |
+| En el modo de respaldo `Sync`, si Payments no responde a tiempo pero igual cobró, el pedido queda Rechazado (`PagoNoDisponible`) sin pedir la devolución. En `Async`, el modo con el que se levanta el sistema, la devolución se pide siempre | Menor | **Abierto** (Pedidos) |
+| Detalles de la tienda y del panel de pedidos: el aviso de un producto que se dio de baja muestra su número y no su nombre; escribir en el buscador y tocar **Carrito** enseguida devuelve al catálogo; la "última actualización" del detalle no cambia al cancelar; **Pedidos** en el menú no quita el filtro por estado, y si un filtro tarda, su respuesta pisa a la del siguiente | Menor | **Abierto** (Pedidos) |
 
 ### 4.1 Prueba exploratoria (05/12/2026)
 
@@ -165,6 +171,16 @@ Además de los tests, el checklist y el script de permisos, se probaron a mano c
 - **Seguridad:** token con `alg: none`, token del realm `master` y CORS desde un origen ajeno.
 
 Todo respondió lo esperado salvo los tres hallazgos de la tabla corregidos el 05/12. Los números enviados como texto (`"priceCents": "100"`) se aceptan porque ASP.NET Core lee así los números por defecto (`JsonSerializerDefaults.Web`): es el comportamiento estándar del framework, no un error.
+
+### 4.2 Prueba general (07/12/2026)
+
+Con la suite en verde se buscaron errores que los tests no cubren. De acá salieron los seis últimos hallazgos de la tabla. Después de corregir los dos primeros se repitieron todas las pruebas; las dos primeras de esta lista, sobre un sistema creado desde cero en un proyecto de Docker aparte:
+
+- **Arranque y verificaciones:** todo sano en 46 s; checklist 36 de 36, permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento.
+- **Caídas con tráfico:** compras (8 a la vez) y cancelaciones (2 a la vez) sin parar mientras se cortaban, de a uno, los workers (hasta quedar sin ninguno), RabbitMQ, PostgreSQL, Payments y la API. De 8.859 compras aceptadas y 187 cancelaciones no se perdió ni se duplicó ninguna, `orders.dead` quedó vacía y, al cruzar pedidos, cobros, reservas y stock, todo coincidió.
+- **Muchos a la vez sobre los mismos productos:** compras, reintentos con la misma clave, ajustes, ediciones, entregas y cancelaciones simultáneas. No hubo ningún 5xx y el stock cerró al detalle.
+- **Requests mal formadas:** 120 casos borde por HTTP, ninguno con 5xx.
+- **La web en Edge, sin ventana:** recorridos automáticos como visitante, cliente y admin, con precios, stock y productos que cambian mientras el cliente compra.
 
 ## 5. Nota para demos
 

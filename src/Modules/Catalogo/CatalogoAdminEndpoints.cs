@@ -45,7 +45,7 @@ public static class CatalogoAdminEndpoints
         {
             var errors = ProductRules.ValidateCreate(r);
             if (errors.Count == 0 && !await db.Categories.AnyAsync(c => c.Id == r.CategoryId, ct))
-                errors["categoryId"] = ["La categoria no existe."];
+                errors["categoryId"] = ["La categoría no existe."];
             if (errors.Count > 0) return Results.ValidationProblem(errors);
 
             var p = new Product { Stock = r.InitialStock, Active = true };
@@ -80,7 +80,7 @@ public static class CatalogoAdminEndpoints
         {
             var errors = ProductRules.Validate(r.Name, r.Description, r.PriceCents, r.CategoryId, r.ImageUrl);
             if (errors.Count == 0 && !await db.Categories.AnyAsync(c => c.Id == r.CategoryId, ct))
-                errors["categoryId"] = ["La categoria no existe."];
+                errors["categoryId"] = ["La categoría no existe."];
             if (errors.Count > 0) return Results.ValidationProblem(errors);
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);

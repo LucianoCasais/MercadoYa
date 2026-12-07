@@ -109,7 +109,7 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
-            foreach (var i in items.OrderBy(x => x.ProductId))   // orden fijo: evita deadlocks entre compras
+            foreach (var i in items.OrderBy(x => x.ProductId))   // orden fijo: evita interbloqueos con otras compras y con ReleaseAsync
             {
                 var rows = await db.Database.ExecuteSqlInterpolatedAsync(
                     $"""UPDATE catalogo."Product" SET "Stock" = "Stock" - {i.Quantity} WHERE "Id" = {i.ProductId} AND "Active" AND "Stock" >= {i.Quantity}""", ct);
@@ -157,6 +157,9 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
     /// junto a la compensacion del worker): una sola sentencia pasa las reservas a Liberada y devuelve el stock solo de las
     /// filas que ella misma cambio, asi que la segunda llamada no encuentra nada que liberar. Leer y despues escribir desde EF
     /// permitia que dos llamadas leyeran "Reservada" a la vez y devolvieran el stock dos veces.
+    /// Antes de sumar el stock, locked bloquea los productos en orden de id, el mismo orden de ReserveAsync. Sin eso PostgreSQL los
+    /// bloquea en el orden en que los encuentra: una devolucion y una compra de los mismos productos podian quedar esperandose entre
+    /// si, la base cortaba una (40P01, interbloqueo) y al admin le fallaba la cancelacion con un 503.
     /// - "Liberacion" (compensacion de la SAGA) devuelve solo reservas en curso (Reservada): nunca deshace una venta confirmada.
     /// - "Cancelacion" (el admin cancela el pedido) devuelve tambien las Confirmada.
     public async Task ReleaseAsync(Guid orderId, string reason, CancellationToken ct)
@@ -168,9 +171,12 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
                 UPDATE catalogo."StockReservation" SET "Status" = 'Liberada'
                 WHERE "OrderId" = {orderId} AND ("Status" = 'Reservada' OR ({includeConfirmed} AND "Status" = 'Confirmada'))
                 RETURNING "ProductId", "Quantity"),
+            locked AS (
+                SELECT p."Id", r."Quantity" FROM catalogo."Product" p JOIN released r ON r."ProductId" = p."Id"
+                ORDER BY p."Id" FOR UPDATE OF p),
             restocked AS (
-                UPDATE catalogo."Product" p SET "Stock" = p."Stock" + r."Quantity"
-                FROM released r WHERE p."Id" = r."ProductId"
+                UPDATE catalogo."Product" p SET "Stock" = p."Stock" + l."Quantity"
+                FROM locked l WHERE p."Id" = l."Id"
                 RETURNING p."Id")
             INSERT INTO catalogo."StockMovement" ("ProductId", "Delta", "Reason", "OrderId", "ActorType", "ActorName")
             SELECT "ProductId", "Quantity", {reason}, {orderId}, {actor.Type}, {actor.Name} FROM released

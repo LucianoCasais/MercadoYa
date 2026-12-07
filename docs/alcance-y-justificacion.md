@@ -29,7 +29,7 @@ El acta pide un "checkout con pago simulado". Un checkout hecho todo dentro de l
 |---|---|
 | Que la infraestructura impida demostrar el sistema | Todo se levanta con un solo comando (`docker compose up -d --build`), con healthchecks y reinicio automático de los contenedores (`restart: unless-stopped`) |
 | Que RabbitMQ o el worker fallen y no haya compra posible | **Modo de respaldo `Sync`:** con `CHECKOUT_MODE=Sync` la API procesa la compra dentro de la misma request, sin RabbitMQ ni worker. Es el mismo código de checkout (lo prueban `CheckoutServiceTests`), y es el valor por defecto de `appsettings.json` |
-| Que el sistema se rompa al cambiar algo | 793 tests automáticos, checklist E2E de 36 comprobaciones, verificación de permisos y contrato OpenAPI contra la API real ([`verificacion.md`](./verificacion.md)) |
+| Que el sistema se rompa al cambiar algo | 796 tests automáticos, checklist E2E de 36 comprobaciones, verificación de permisos y contrato OpenAPI contra la API real ([`verificacion.md`](./verificacion.md)) |
 | Que un fallo no se pueda reproducir o explicar | [`pruebas-de-fallo.md`](./pruebas-de-fallo.md): cada escenario tiene su test y su prueba manual con pasos y resultado |
 | Que el alcance siga creciendo | Las exclusiones del acta se respetan (sección 4) y lo agregado después de la devolución es corrección de lo observado, no funciones nuevas |
 

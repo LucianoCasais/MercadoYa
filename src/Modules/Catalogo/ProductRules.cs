@@ -38,11 +38,11 @@ public static partial class ProductRules
         else if (!PgText.IsSafe(name)) errors["name"] = ["El nombre no puede incluir caracteres de control."];
         else if (PgText.Length(name.Trim()) > MaxNameLength) errors["name"] = [$"El nombre admite hasta {MaxNameLength} caracteres."];
 
-        if (!PgText.IsSafe(description)) errors["description"] = ["La descripcion no puede incluir caracteres de control."];
-        else if (PgText.Length(description?.Trim()) > MaxDescriptionLength) errors["description"] = [$"La descripcion admite hasta {MaxDescriptionLength} caracteres."];
+        if (!PgText.IsSafe(description)) errors["description"] = ["La descripción no puede incluir caracteres de control."];
+        else if (PgText.Length(description?.Trim()) > MaxDescriptionLength) errors["description"] = [$"La descripción admite hasta {MaxDescriptionLength} caracteres."];
         if (priceCents <= 0) errors["priceCents"] = ["El precio debe ser mayor a 0."];
         else if (priceCents > MaxPriceCents) errors["priceCents"] = [$"El precio admite hasta $ {MaxPriceText}."];
-        if (categoryId <= 0) errors["categoryId"] = ["La categoria es obligatoria."];
+        if (categoryId <= 0) errors["categoryId"] = ["La categoría es obligatoria."];
 
         if (!string.IsNullOrWhiteSpace(imageUrl))
         {
@@ -54,7 +54,7 @@ public static partial class ProductRules
         return errors;
     }
 
-    public const string ImageUrlError = "La imagen debe ser una URL http o https, o una ruta como /img/productos/yerba-mate-1kg.svg.";
+    public const string ImageUrlError = "La imagen debe ser una URL http o https, o una ruta como /img/productos/yerba-mate-1-kg.svg.";
 
     /// Precio maximo en pesos con punto de miles, como lo muestra la web ("100.000.000"). Sin depender de la cultura del servidor.
     private static readonly string MaxPriceText =

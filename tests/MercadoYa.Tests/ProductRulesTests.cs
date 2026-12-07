@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MercadoYa.Modules.Catalogo;
 using Xunit;
 
@@ -110,6 +111,17 @@ public class ProductRulesTests
     [InlineData("  /img/productos/yerba-mate-1kg.svg  ")]
     public void Imagen_valida(string url) =>
         Assert.Empty(ProductRules.ValidateCreate(Valid() with { ImageUrl = url }));
+
+    /// El ejemplo del mensaje de error se tiene que poder copiar: una ruta valida, de una imagen que existe, y la misma que da el formulario.
+    [Fact]
+    public void El_ejemplo_de_imagen_que_dan_la_API_y_el_panel_existe()
+    {
+        var example = Regex.Match(ProductRules.ImageUrlError, @"/img/productos/\S+\.svg").Value;
+
+        Assert.True(ProductRules.IsLocalImagePath(example), $"'{example}' no es una ruta valida");
+        Assert.True(File.Exists(PostgresFixture.RepoFile(["web", "public", .. example.Split('/', StringSplitOptions.RemoveEmptyEntries)])));
+        Assert.Contains($"una ruta como {example}", File.ReadAllText(PostgresFixture.RepoFile("web", "src", "app", "admin", "product-form.page.ts")));
+    }
 
     [Fact] public void Ruta_local_con_salto_de_linea_no_es_valida() =>
         Assert.False(ProductRules.IsLocalImagePath("/img/productos/yerba.svg\n"));

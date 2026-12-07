@@ -29,7 +29,7 @@ public class SearchTextTests
     [InlineData("caf\0e")]
     [InlineData("yerba\u0001")]
     public void Problem_rechaza_caracteres_de_control(string term) =>
-        Assert.Equal("La busqueda no puede incluir caracteres de control.", SearchText.Problem(term));
+        Assert.Equal("La búsqueda no puede incluir caracteres de control.", SearchText.Problem(term));
 
     [Fact]
     public void Problem_rechaza_un_emoji_partido_por_la_mitad() =>
@@ -39,7 +39,7 @@ public class SearchTextTests
     public void Problem_cuenta_el_largo_en_caracteres()
     {
         Assert.Null(SearchText.Problem(string.Concat(Enumerable.Repeat("🙂", SearchText.MaxLength))));   // 100 caracteres, 200 unidades
-        Assert.Equal($"La busqueda admite hasta {SearchText.MaxLength} caracteres.", SearchText.Problem(new string('a', SearchText.MaxLength + 1)));
+        Assert.Equal($"La búsqueda admite hasta {SearchText.MaxLength} caracteres.", SearchText.Problem(new string('a', SearchText.MaxLength + 1)));
     }
 
     [Theory]

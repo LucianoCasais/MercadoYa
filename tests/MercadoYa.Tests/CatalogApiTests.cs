@@ -215,6 +215,19 @@ public sealed class CatalogApiTests(PostgresFixture pg) : IDisposable
         Assert.Contains("categoryId", (await ErrorsOf(r)).Keys);
     }
 
+    [Fact]
+    public async Task La_edicion_con_una_categoria_que_no_existe_responde_400_y_no_cambia_el_producto()
+    {
+        var p = await CreateAsync("Con categoria");
+
+        var r = await Admin.PutAsJsonAsync($"/api/v1/admin/products/{p.Id}",
+            new { name = "Otro nombre", priceCents = p.PriceCents, categoryId = 999999, active = true });
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(["La categoría no existe."], (await ErrorsOf(r))["categoryId"]);
+        Assert.Equal(p, await AdminGetAsync(p.Id));
+    }
+
     // ---- textos que la base no guarda (NUL) y largos en caracteres: 400, nunca 500 ----
 
     [Theory]

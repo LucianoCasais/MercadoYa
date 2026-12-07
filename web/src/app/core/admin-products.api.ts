@@ -81,13 +81,14 @@ export interface CategoryOption {
   path: string;
 }
 
-/** Mismos limites que ProductRules / StockService del backend (la API vuelve a validar todo). */
+/** Mismos limites que ProductRules / SearchText / StockService del backend (la API vuelve a validar todo). */
 export const PRODUCT_LIMITS = {
   name: 150,
   description: 2000,
   imageUrl: 500,
   maxPriceCents: 100_000_000_00,
   maxStock: 100_000,
+  search: 100,
 } as const;
 
 /** /api/v1/admin/products/** (rol admin). El interceptor agrega el Bearer. */

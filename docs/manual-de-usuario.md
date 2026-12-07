@@ -143,7 +143,7 @@ El panel tiene un **menú lateral** con **Productos**, **Pedidos**, **Ver la tie
 
 ![Panel de productos](img/manual/07-admin-productos.png)
 
-La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inactivo**) de cada producto, con búsqueda por nombre y paginación.
+La lista muestra nombre, categoría, precio, stock y estado (**Activo** o **Inactivo**) de cada producto, con búsqueda por nombre y paginación. Al volver de editar un producto o de ver su historial, la lista queda como estaba (la misma búsqueda y la misma página); con **Productos** en el menú se ve completa.
 
 | Acción | Cómo | Resultado |
 |---|---|---|

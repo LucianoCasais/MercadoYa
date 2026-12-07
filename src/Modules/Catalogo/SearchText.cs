@@ -14,8 +14,8 @@ public static class SearchText
     /// y los demas caracteres de control salvo los espacios (PgText.IsSafe): PostgreSQL no acepta el NUL ni como parametro de una
     /// consulta, y la busqueda respondia 500.
     public static string? Problem(string term) =>
-        !PgText.IsSafe(term) ? "La busqueda no puede incluir caracteres de control."
-        : PgText.Length(term) > MaxLength ? $"La busqueda admite hasta {MaxLength} caracteres."
+        !PgText.IsSafe(term) ? "La búsqueda no puede incluir caracteres de control."
+        : PgText.Length(term) > MaxLength ? $"La búsqueda admite hasta {MaxLength} caracteres."
         : null;
 
     /// Vocales acentuadas y sus equivalentes sin tilde (misma posicion en las dos cadenas). La ñ se mantiene: es otra letra.

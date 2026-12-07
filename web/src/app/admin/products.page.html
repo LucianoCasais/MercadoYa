@@ -2,7 +2,7 @@
   <h1>Productos</h1>
   <a class="btn" routerLink="nuevo">Nuevo producto</a>
 </div>
-<input class="search" type="search" placeholder="Buscar por nombre" aria-label="Buscar producto" [(ngModel)]="search" (ngModelChange)="onSearch()" />
+<input class="search" type="search" placeholder="Buscar por nombre" aria-label="Buscar producto" [maxlength]="limits.search" [(ngModel)]="search" (ngModelChange)="onSearch()" />
 
 @if (notice(); as n) {
   <p [class]="n.ok ? 'ok' : 'err'" role="status">{{ n.text }}</p>
@@ -53,7 +53,7 @@
                 <form class="adj-f" (ngSubmit)="applyAdjust(p)">
                   <label [for]="'delta-' + p.id">Ajuste de stock de <b>{{ p.name }}</b> (actual: {{ p.stock }})</label>
                   <input [id]="'delta-' + p.id" name="delta" type="number" step="1" placeholder="Ej.: 10 o -2"
-                    [(ngModel)]="delta" [attr.aria-invalid]="!!deltaError()" [attr.aria-describedby]="'delta-err-' + p.id" />
+                    [(ngModel)]="delta" (ngModelChange)="deltaError.set('')" [attr.aria-invalid]="!!deltaError()" [attr.aria-describedby]="'delta-err-' + p.id" />
                   <button class="btn sm" type="submit" [disabled]="busyId() === p.id">Aplicar</button>
                   <button class="btn o sm" type="button" (click)="openAdjust(p)">Cancelar</button>
                   @if (delta !== null && !deltaError() && validateDelta(p) === '') {
@@ -70,7 +70,7 @@
   </div>
   <div class="pager">
     <button class="btn o sm" type="button" [disabled]="page() <= 1" (click)="go(-1)">Anterior</button>
-    Página {{ page() }} de {{ pages }} · {{ result()!.total }} productos
+    Página {{ page() }} de {{ pages }} · {{ result()!.total }} {{ result()!.total === 1 ? 'producto' : 'productos' }}
     <button class="btn o sm" type="button" [disabled]="page() >= pages" (click)="go(1)">Siguiente</button>
   </div>
 }
