@@ -9,29 +9,29 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12 con las de Pedidos (sección 4.3), y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
-| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
-| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (07/12) | **96,7 %** de líneas y 91,6 % de ramas. Contando el código generado: 78,3 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria y prueba general (secciones 4.1 y 4.2) | Ninguno crítico. De los catorce hallazgos hay diez corregidos y cuatro abiertos, todos en Pedidos y la tienda: dos de gravedad media y dos menores (sección 4) |
+| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12 y el 08/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
+| Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (08/12) | **96,6 %** de líneas y 91,4 % de ramas. Contando el código generado: 78,4 % |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general y revisión de las correcciones (secciones 4.1 a 4.3) | Ninguno crítico. De los dieciséis hallazgos hay trece corregidos y tres abiertos, los tres menores y en Pedidos y la tienda (sección 4) |
 
-### Cobertura por proyecto (07/12/2026, 796 tests)
+### Cobertura por proyecto (08/12/2026, 806 tests)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
 | Inventario / Shared | 100 % | 100 % |
-| Payments | 99 % | 50,2 % |
+| Payments | 98,5 % | 50,1 % |
 | Catálogo | 98,8 % | 91,2 % |
 | API | 98,5 % | 98,5 % |
-| Pedidos | 96,8 % | 76 % |
+| Pedidos | 96,8 % | 76,3 % |
 | Worker | 76 % | 76 % |
-| **Total** | **96,7 %** (91,6 % de ramas) | 78,3 % (74,3 % de ramas) |
+| **Total** | **96,6 %** (91,4 % de ramas) | 78,4 % (74,3 % de ramas) |
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: **806 tests, todos correctos** (07/12/2026, `dotnet test`, 58 s). La tabla se midió ese día con los primeros 796; los 10 últimos (precio cambiado, devolución en `Sync`, cancelación con el cliente desconectado) solo suman cobertura. La medición anterior era del 04/12 (683 tests, 95,6 %); los 123 que se sumaron desde entonces cubren las correcciones de la sección 4, los largos de texto, el orden de la cancelación y el bloqueo del worker. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`; si quedó una carpeta `coverage/raw` de antes, hay que borrarla, porque junta todas las corridas que encuentra):
+Total: **806 tests, todos correctos** (08/12/2026, `dotnet test`, 50 s). La tabla se midió ese día con esos mismos tests. Las mediciones anteriores son del 07/12 (796 tests, 96,7 %) y del 04/12 (683 tests, 95,6 %); los 123 que se sumaron desde el 04/12 cubren las correcciones de la sección 4, los largos de texto, el orden de la cancelación y el bloqueo del worker. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`; si quedó una carpeta `coverage/raw` de antes, hay que borrarla, porque junta todas las corridas que encuentra):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 07/12/2026, 36 de 36 OK, tanto sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores como sobre uno creado desde cero. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 08/12/2026, 36 de 36 OK, sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores. La del 07/12 dio lo mismo, también sobre un sistema creado desde cero. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -141,7 +141,7 @@ Lo visual que el script no puede mostrar, comprobado a mano en `http://localhost
 
 ## 4. Hallazgos
 
-Ninguno es crítico. Queda abierto uno solo, de gravedad menor y en Pedidos: la cancelación cuando Inventario falla después de devolver el cobro (cuarto desde el final); el resto está corregido.
+Ninguno es crítico. Quedan tres abiertos, los tres menores y en Pedidos y la tienda: la cancelación cuando Inventario falla después de devolver el cobro, y los dos últimos de la tabla, del 08/12. El resto está corregido.
 
 | Hallazgo | Gravedad | Estado |
 |---|---|---|
@@ -158,7 +158,9 @@ Ninguno es crítico. Queda abierto uno solo, de gravedad menor y en Pedidos: la 
 | El cliente confirma un total y se le cobra otro si el precio cambia con el producto en el carrito: el carrito guarda el precio del momento en que se agregó y la API cobra el actual, sin avisar | Media | Corregido el 07/12: el pedido puede llevar `expectedTotalCents`; si no coincide con los precios actuales la API responde 409 (`code: PriceChanged`, con el total actual) sin crear ni cobrar nada. La web actualiza los precios del carrito al entrar al checkout y ante ese 409, y al agregar otra unidad el carrito toma el precio vigente. Un reintento de un pedido ya creado devuelve ese pedido aunque el precio haya cambiado. Tests unitarios y de API |
 | La cancelación no es todo o nada: se devuelve el cobro y después se libera el stock y se confirma el cambio. Si en el medio se corta la conexión del admin o falla la devolución del stock, el pedido sigue Confirmado con el cobro devuelto, y se lo puede marcar Entregado. Reintentar la cancelación lo deja bien | Media → Menor | Corregido el 07/12 el corte de conexión: desde la devolución hasta confirmar el cambio ya no se usa el token de la request, así que la cancelación termina aunque el admin cierre la pestaña (tests con el token cancelado a mitad de camino). **Abierto** el caso en que Inventario falla después de devolver el cobro: el admin recibe el error y debe reintentar (la devolución es idempotente); mientras tanto el pedido sigue Confirmado |
 | En el modo de respaldo `Sync`, si Payments no responde a tiempo pero igual cobró, el pedido queda Rechazado (`PagoNoDisponible`) sin pedir la devolución. En `Async`, el modo con el que se levanta el sistema, la devolución se pide siempre | Menor | Corregido el 07/12: en `Sync`, si Payments no responde se libera el stock y se pide la devolución (idempotente: no devuelve si no hubo cobro), como hace la SAGA; si Payments sigue caído queda en el log para revisar a mano. Además, una vez creado el pedido el checkout `Sync` ya no usa el token de la request, para que una desconexión del cliente no lo deje a medias. Tests unitarios |
-| Detalles de la tienda y del panel de pedidos: el aviso de un producto que se dio de baja muestra su número y no su nombre; escribir en el buscador y tocar **Carrito** enseguida devuelve al catálogo; la "última actualización" del detalle no cambia al cancelar; **Pedidos** en el menú no quita el filtro por estado, y si un filtro tarda, su respuesta pisa a la del siguiente | Menor | Corregido el 07/12: el aviso muestra la dirección del producto con un texto claro, la búsqueda pendiente se descarta si el usuario ya cambió de pantalla, el listado de pedidos sigue la URL (**Pedidos** vuelve a "Todos"), descarta la respuesta vieja y, tras cambiar un pedido, vuelve a pedir la lista para actualizar la fecha |
+| Detalles de la tienda y del panel de pedidos: el aviso de un producto que se dio de baja muestra su número y no su nombre; escribir en el buscador y tocar **Carrito** enseguida devuelve al catálogo; la "última actualización" del detalle no cambia al cancelar; **Pedidos** en el menú no quita el filtro por estado, y si un filtro tarda, su respuesta pisa a la del siguiente | Menor | Corregido el 07/12: el aviso muestra el nombre del producto y cómo seguir, la búsqueda pendiente se descarta si el usuario ya cambió de pantalla, el listado de pedidos sigue la URL (**Pedidos** vuelve a "Todos"), descarta la respuesta vieja y, tras cambiar un pedido, vuelve a pedir la lista para actualizar la fecha |
+| Si el stock de un producto baja mientras está en el carrito, al entrar al checkout la cantidad se ajusta a lo que queda sin avisar (por ejemplo, de 3 a 1). El resumen del paso 4 y el cobro son por la cantidad nueva, pero el cliente puede no notar el cambio. Apareció con la actualización de precios del 07/12: antes, ese pedido se rechazaba por falta de stock y la web lo explicaba | Menor | **Abierto** (Pedidos) |
+| Al escribir en el buscador desde otra pantalla (por ejemplo, el carrito), lo que se tipea justo mientras carga el catálogo no se busca: la caja dice "arroz" y los resultados son los de "arr". Depende del momento exacto y se arregla con la siguiente tecla. Apareció con la corrección del buscador del 07/12 | Menor | **Abierto** (Pedidos) |
 
 ### 4.1 Prueba exploratoria (05/12/2026)
 
@@ -174,13 +176,24 @@ Todo respondió lo esperado salvo los tres hallazgos de la tabla corregidos el 0
 
 ### 4.2 Prueba general (07/12/2026)
 
-Con la suite en verde se buscaron errores que los tests no cubren. De acá salieron los seis últimos hallazgos de la tabla. Después de corregir los dos primeros se repitieron todas las pruebas; las dos primeras de esta lista, sobre un sistema creado desde cero en un proyecto de Docker aparte:
+Con la suite en verde se buscaron errores que los tests no cubren. De acá salieron seis hallazgos de la tabla, desde el 503 al cancelar hasta los detalles de la tienda y del panel de pedidos. Después de corregir los dos primeros se repitieron todas las pruebas; las dos primeras de esta lista, sobre un sistema creado desde cero en un proyecto de Docker aparte:
 
 - **Arranque y verificaciones:** todo sano en 46 s; checklist 36 de 36, permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento.
 - **Caídas con tráfico:** compras (8 a la vez) y cancelaciones (2 a la vez) sin parar mientras se cortaban, de a uno, los workers (hasta quedar sin ninguno), RabbitMQ, PostgreSQL, Payments y la API. De 8.859 compras aceptadas y 187 cancelaciones no se perdió ni se duplicó ninguna, `orders.dead` quedó vacía y, al cruzar pedidos, cobros, reservas y stock, todo coincidió.
 - **Muchos a la vez sobre los mismos productos:** compras, reintentos con la misma clave, ajustes, ediciones, entregas y cancelaciones simultáneas. No hubo ningún 5xx y el stock cerró al detalle.
 - **Requests mal formadas:** 120 casos borde por HTTP, ninguno con 5xx.
 - **La web en Edge, sin ventana:** recorridos automáticos como visitante, cliente y admin, con precios, stock y productos que cambian mientras el cliente compra.
+
+### 4.3 Revisión de las correcciones de Pedidos (08/12/2026)
+
+Los otros cuatro hallazgos de la prueba general se corrigieron el mismo 07/12 (el de la cancelación, en parte). Al día siguiente se repitieron las pruebas con el sistema reconstruido: 806 tests, checklist 36 de 36, permisos 11 de 11, contrato OpenAPI e idempotencia OK. Además:
+
+- **Precio que cambia:** en Edge, si el precio cambia en el paso 4, la web avisa, muestra el total nuevo y no se crea ningún pedido; al confirmar de nuevo se cobra ese total.
+- **Cancelación con la conexión cortada:** de 120 cancelaciones cortadas entre 1 y 60 ms después de enviarlas, 108 se completaron y 12 no llegaron a empezar. Ninguna quedó a medias (antes de la corrección, 4 de 40).
+- **Modo `Sync`, sin workers:** de 60 compras con la conexión cortada, 43 terminaron Confirmadas, con su cobro y su reserva, y 17 no llegaron a crearse. La devolución cuando Payments cobra tarde no se pudo provocar con el sistema levantado: la cubren los tests unitarios.
+- **Panel de administración en Edge:** 54 de 54 comprobaciones, y el listado de pedidos vuelve a "Todos" y descarta las respuestas viejas.
+
+De acá salieron los dos últimos hallazgos de la tabla.
 
 ## 5. Nota para demos
 

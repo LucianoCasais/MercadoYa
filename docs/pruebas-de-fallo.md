@@ -36,7 +36,7 @@ Para correr solo los que no lo necesitan: `dotnet test --filter "Category!=Integ
 
 ### 1.1 Los cuatro escenarios críticos
 
-Son los escenarios que justifican la arquitectura (devolución de la segunda entrega, punto 3). Cada uno tiene tests de integración contra PostgreSQL o RabbitMQ reales, tests unitarios de la lógica y una comprobación con el sistema levantado. La última corrida completa (07/12/2026) dio 796 de 796 tests y 36 de 36 en el checklist E2E ([`verificacion.md`](./verificacion.md)).
+Son los escenarios que justifican la arquitectura (devolución de la segunda entrega, punto 3). Cada uno tiene tests de integración contra PostgreSQL o RabbitMQ reales, tests unitarios de la lógica y una comprobación con el sistema levantado. La última corrida completa (08/12/2026) dio 806 de 806 tests y 36 de 36 en el checklist E2E ([`verificacion.md`](./verificacion.md)).
 
 | Escenario | Tests de integración (base o broker reales) | Tests unitarios | Con el sistema levantado |
 |---|---|---|---|
