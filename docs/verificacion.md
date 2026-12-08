@@ -3,21 +3,21 @@
 Evidencia de que el sistema cumple los indicadores del acta. Cada fila dice cómo se comprobó y qué resultó.
 El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas-de-fallo.md).
 
-**Verificación desde cero — 27/11/2026** (la primera fue el 25/11)
+**Última verificación desde cero: 08/12/2026** (secciones 4.3 y 4.4). Las anteriores fueron el 25/11, el 27/11 y el 07/12.
 
 ## 1. Indicadores
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12 con las de Pedidos (sección 4.3), y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12, tres veces desde cero: con las correcciones de Pedidos, con las de ese día y con el cambio del compose (secciones 4.3 y 4.4); y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
-| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,4 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (30/11, ya con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
+| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,2 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (08/12, con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12 y el 08/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (08/12) | **96,6 %** de líneas y 91,4 % de ramas. Contando el código generado: 78,4 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general y revisión de las correcciones (secciones 4.1 a 4.3) | Ninguno crítico. De los dieciséis hallazgos hay trece corregidos y tres abiertos, los tres menores y en Pedidos y la tienda (sección 4) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones y revisión final (secciones 4.1 a 4.4) | Ninguno crítico. De los veinte hallazgos hay diecisiete resueltos y tres abiertos, los tres menores y en Pedidos y la tienda (sección 4) |
 
-### Cobertura por proyecto (08/12/2026, 806 tests)
+### Cobertura por proyecto (08/12/2026, 807 tests)
 
 | Proyecto | Sin código generado | Contando el código generado |
 |---|---|---|
@@ -31,7 +31,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 
 El código generado es el que escribe el compilador en `obj/`: las clases de gRPC a partir de `payments.proto` (el servidor en Payments y el cliente en Pedidos) y el regex de las rutas de imagen en Catálogo. No lo escribimos nosotros, así que no tiene sentido medirlo. [`tests/coverage.runsettings`](../tests/coverage.runsettings) deja afuera todo lo que está en `obj/` y lo marcado con `[GeneratedCode]`.
 
-Total: **806 tests, todos correctos** (08/12/2026, `dotnet test`, 50 s). La tabla se midió ese día con esos mismos tests. Las mediciones anteriores son del 07/12 (796 tests, 96,7 %) y del 04/12 (683 tests, 95,6 %); los 123 que se sumaron desde el 04/12 cubren las correcciones de la sección 4, los largos de texto, el orden de la cancelación y el bloqueo del worker. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`; si quedó una carpeta `coverage/raw` de antes, hay que borrarla, porque junta todas las corridas que encuentra):
+Total: **807 tests, todos correctos** (08/12/2026, `dotnet test`, 50 s). La tabla se midió ese día con esos mismos tests. Las mediciones anteriores son del 07/12 (796 tests, 96,7 %) y del 04/12 (683 tests, 95,6 %); los 124 que se sumaron desde el 04/12 cubren las correcciones de la sección 4, los largos de texto, el orden de la cancelación y el bloqueo del worker. Para generar el reporte, desde la raíz del repo (`reportgenerator` se instala con `dotnet tool install -g dotnet-reportgenerator-globaltool`; si quedó una carpeta `coverage/raw` de antes, hay que borrarla, porque junta todas las corridas que encuentra):
 
 ```bash
 dotnet test tests/MercadoYa.Tests --settings tests/coverage.runsettings --collect "XPlat Code Coverage" --results-directory coverage/raw
@@ -40,7 +40,7 @@ reportgenerator -reports:"coverage/raw/**/coverage.cobertura.xml" -targetdir:cov
 
 El reporte queda en `coverage/report/index.html` (la carpeta `coverage/` está en `.gitignore`).
 
-### 1.1 Tiempo de carga del catálogo (26/11/2026)
+### 1.1 Tiempo de carga del catálogo (última medición: 08/12/2026)
 
 Se mide lo que ve el usuario: desde que pide `http://localhost:3000/tienda` hasta que el catálogo se ve con productos. Incluye HTML, JS, arranque de Angular, consulta de sesión a Keycloak y respuesta de la API. La web deja la marca `performance.mark('catalogo-visible')` y la muestra en la consola del navegador (`[MercadoYa] Catálogo visible en … ms`). El script abre la página en Edge sin ventana, con la caché vacía y sin sesión, 5 veces por cada red:
 
@@ -48,13 +48,13 @@ Se mide lo que ve el usuario: desde que pide `http://localhost:3000/tienda` hast
 node tests/e2e/medir_carga.mjs
 ```
 
-| Red (perfiles de DevTools) | Mediana 30/11 (con las 12 ilustraciones de la página) | Mediana 26/11 (sin imágenes) | Antes de las mejoras |
-|---|---|---|---|
-| Sin límite | 427 ms | 207 ms | 219 ms |
-| 4G (9 Mbps, 60 ms) | 1047 ms | 989 ms | 1400 ms |
-| 4G lento (1,6 Mbps, 150 ms) | **2568 ms** | 2270 ms | **4896 ms** (no cumplía) |
+| Red (perfiles de DevTools) | Mediana 08/12 (sistema creado desde cero) | Mediana 30/11 (con las 12 ilustraciones de la página) | Mediana 26/11 (sin imágenes) | Antes de las mejoras |
+|---|---|---|---|---|
+| Sin límite | 219 ms | 427 ms | 207 ms | 219 ms |
+| 4G (9 Mbps, 60 ms) | 1002 ms | 1047 ms | 989 ms | 1400 ms |
+| 4G lento (1,6 Mbps, 150 ms) | **2587 ms** | 2568 ms | 2270 ms | **4896 ms** (no cumplía) |
 
-Cada fila es la mediana de 5 corridas con la caché vacía y sin sesión (valor "medido por la página"). Las ilustraciones y la tipografía Inter suman unos 300 ms en 4G lento, y el objetivo de 3000 ms se sigue cumpliendo con unos 430 ms de margen. Si se agregan más imágenes o más peso a la portada, hay que volver a medir.
+Cada fila es la mediana de 5 corridas con la caché vacía y sin sesión (valor "medido por la página"). Las ilustraciones y la tipografía Inter suman unos 300 ms en 4G lento, y el objetivo de 3000 ms se sigue cumpliendo con unos 410 ms de margen. Si se agregan más imágenes o más peso a la portada, hay que volver a medir.
 
 La primera medición mostró dos problemas en redes lentas, que se corrigieron:
 
@@ -87,9 +87,9 @@ Los endpoints internos del worker (`POST /internal/v1/stock/reservations`, `.../
 
 ## 2. Arranque desde cero
 
-`docker compose down -v` y `docker compose up -d --build`: todo levantó sano en 63 s (27/11; el 25/11, 53 s; el 07/12, 46 s con la construcción en caché), con las 2 réplicas del worker y la web en `http://localhost:3000`. Nació solo:
+`docker compose down -v` y `docker compose up -d --build`: todo levantó sano en 63 s (27/11; el 25/11, 53 s; con la construcción en caché, 46 s el 07/12 y entre 41 y 47 s el 08/12), con las 2 réplicas del worker y la web en `http://localhost:3000`. Nació solo:
 
-- Base `mercadoya`: 6 tablas, 24 productos y 126 categorías. Base `payments`: su tabla.
+- Base `mercadoya`: 7 tablas (4 del esquema `catalogo` y 3 de `pedidos`), 24 productos y 126 categorías. Base `payments`: su tabla.
 - Keycloak: realm `mercadoya`.
 - RabbitMQ: cola `orders` con DLX y `orders.dead`, y 2 consumidores.
 
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 08/12/2026, 36 de 36 OK, sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores. La del 07/12 dio lo mismo, también sobre un sistema creado desde cero. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 08/12/2026, 36 de 36 OK, tanto sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores como sobre uno creado desde cero. Las del 07/12 dieron lo mismo. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -159,6 +159,10 @@ Ninguno es crítico. Quedan tres abiertos, los tres menores y en Pedidos y la ti
 | La cancelación no es todo o nada: se devuelve el cobro y después se libera el stock y se confirma el cambio. Si en el medio se corta la conexión del admin o falla la devolución del stock, el pedido sigue Confirmado con el cobro devuelto, y se lo puede marcar Entregado. Reintentar la cancelación lo deja bien | Media → Menor | Corregido el 07/12 el corte de conexión: desde la devolución hasta confirmar el cambio ya no se usa el token de la request, así que la cancelación termina aunque el admin cierre la pestaña (tests con el token cancelado a mitad de camino). **Abierto** el caso en que Inventario falla después de devolver el cobro: el admin recibe el error y debe reintentar (la devolución es idempotente); mientras tanto el pedido sigue Confirmado |
 | En el modo de respaldo `Sync`, si Payments no responde a tiempo pero igual cobró, el pedido queda Rechazado (`PagoNoDisponible`) sin pedir la devolución. En `Async`, el modo con el que se levanta el sistema, la devolución se pide siempre | Menor | Corregido el 07/12: en `Sync`, si Payments no responde se libera el stock y se pide la devolución (idempotente: no devuelve si no hubo cobro), como hace la SAGA; si Payments sigue caído queda en el log para revisar a mano. Además, una vez creado el pedido el checkout `Sync` ya no usa el token de la request, para que una desconexión del cliente no lo deje a medias. Tests unitarios |
 | Detalles de la tienda y del panel de pedidos: el aviso de un producto que se dio de baja muestra su número y no su nombre; escribir en el buscador y tocar **Carrito** enseguida devuelve al catálogo; la "última actualización" del detalle no cambia al cancelar; **Pedidos** en el menú no quita el filtro por estado, y si un filtro tarda, su respuesta pisa a la del siguiente | Menor | Corregido el 07/12: el aviso muestra el nombre del producto y cómo seguir, la búsqueda pendiente se descarta si el usuario ya cambió de pantalla, el listado de pedidos sigue la URL (**Pedidos** vuelve a "Todos"), descarta la respuesta vieja y, tras cambiar un pedido, vuelve a pedir la lista para actualizar la fecha |
+| Un token vencido se seguía aceptando 5 minutos más, en la API y en Payments: .NET tolera por defecto esa diferencia de reloj y el código no la acotaba. Un token duraba 10 minutos y no 5, así que un usuario dado de baja o sin su rol seguía entrando el doble de lo que dicen [keycloak.md](keycloak.md) y [componentes-spof-cap.md](componentes-spof-cap.md). El test usaba un token vencido hacía 10 minutos y no lo detectaba | Menor | Corregido el 08/12: la tolerancia es de 30 s (`ClockSkew` en `AddKeycloakAuth`). Medido con el sistema levantado, consultando cada 5 s: antes la API rechazaba el token a los 302 s de vencido; ahora, a los 32 s. Los tests de la API y de Payments usan un token vencido hace 1 minuto |
+| La reserva de stock informaba como "ya reservado" cualquier error de la base al guardarla, y no solo la reserva repetida. Con un error de datos, el worker habría cobrado un pedido sin stock descontado. No se vio en ninguna prueba: los datos llegan validados, y un corte de la base ya respondía 503 | Menor | Corregido el 08/12: solo la clave repetida cuenta como ya reservado (`StockService.ReserveAsync`); cualquier otro error hace fallar la reserva. Test sobre PostgreSQL real en `StockServiceTests` |
+| Con una sola unidad, la ficha del producto, el formulario y los avisos del panel decían "1 unidades" | Menor | Corregido el 08/12; comprobado en Edge |
+| Con un RabbitMQ que no arranca, `CHECKOUT_MODE=Sync` no alcanzaba para levantar el sistema: en el compose la API espera a que RabbitMQ esté sano, así que `docker compose up -d` terminaba con `dependency failed to start` y no arrancaban ni la API ni la web. Es justo el caso para el que existe el modo de respaldo | Media | Corregido el 08/12: en el compose, RabbitMQ es una dependencia opcional de la API (`required: false`, Docker Compose 2.20 o posterior). El modo de respaldo se levanta con un solo comando, probado con un RabbitMQ que no arranca ([README](../README.md); [pruebas-de-fallo.md](pruebas-de-fallo.md), 2.16) |
 | Si el stock de un producto baja mientras está en el carrito, al entrar al checkout la cantidad se ajusta a lo que queda sin avisar (por ejemplo, de 3 a 1). El resumen del paso 4 y el cobro son por la cantidad nueva, pero el cliente puede no notar el cambio. Apareció con la actualización de precios del 07/12: antes, ese pedido se rechazaba por falta de stock y la web lo explicaba | Menor | **Abierto** (Pedidos) |
 | Al escribir en el buscador desde otra pantalla (por ejemplo, el carrito), lo que se tipea justo mientras carga el catálogo no se busca: la caja dice "arroz" y los resultados son los de "arr". Depende del momento exacto y se arregla con la siguiente tecla. Apareció con la corrección del buscador del 07/12 | Menor | **Abierto** (Pedidos) |
 
@@ -192,8 +196,18 @@ Los otros cuatro hallazgos de la prueba general se corrigieron el mismo 07/12 (e
 - **Cancelación con la conexión cortada:** de 120 cancelaciones cortadas entre 1 y 60 ms después de enviarlas, 108 se completaron y 12 no llegaron a empezar. Ninguna quedó a medias (antes de la corrección, 4 de 40).
 - **Modo `Sync`, sin workers:** de 60 compras con la conexión cortada, 43 terminaron Confirmadas, con su cobro y su reserva, y 17 no llegaron a crearse. La devolución cuando Payments cobra tarde no se pudo provocar con el sistema levantado: la cubren los tests unitarios.
 - **Panel de administración en Edge:** 54 de 54 comprobaciones, y el listado de pedidos vuelve a "Todos" y descarta las respuestas viejas.
+- **Sistema creado desde cero,** en un proyecto de Docker aparte: todo sano en 47 s; checklist 36 de 36, colección de Postman 37 de 37 (corrida con un script), permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento.
+- **Modo de respaldo con un RabbitMQ que no arranca:** comprar, rechazar un pago, cancelar con devolución y entregar funcionaron sin RabbitMQ ni worker ([pruebas-de-fallo.md](pruebas-de-fallo.md), 2.16).
 
-De acá salieron los dos últimos hallazgos de la tabla.
+De acá salieron los tres últimos hallazgos de la tabla. El primero ya está resuelto.
+
+### 4.4 Revisión final del código y de los documentos (08/12/2026)
+
+Se comparó cada documento de catálogo, inventario, pagos, seguridad y los compartidos con el código, la base y el sistema levantado. De acá salieron otros tres hallazgos del 08/12, los tres corregidos: el token vencido, la reserva que no se guarda y los textos de una sola unidad. Además:
+
+- **Cola de errores:** el procedimiento escrito para un mensaje en `orders.dead` devolvía el stock, pero no el cobro. Se reprodujo con Payments apagado y un cobro que había quedado aplicado, y se corrigió: se vuelve a publicar el mensaje y el worker devuelve los dos ([pruebas-de-fallo.md](pruebas-de-fallo.md), sección 4).
+- **Sistema creado desde cero con estas correcciones,** en un proyecto de Docker aparte: todo sano en 41 s; checklist 36 de 36, colección de Postman 37 de 37, permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento. Los 807 tests, todos correctos.
+- **Modo de respaldo con un solo comando:** después de hacer opcional a RabbitMQ para la API en el compose, se repitió todo desde cero. Con un RabbitMQ que no arranca, el sistema quedó andando en 38 s y se pudo comprar, rechazar un pago, cancelar con devolución y entregar. En modo normal, todo sano en 47 s; checklist, Postman, permisos, contrato OpenAPI e idempotencia dieron lo mismo que en el punto anterior, y el catálogo se vio en 0,2, 1,0 y 2,5 s. Docker Compose 2.19 rechaza el archivo y 2.21 lo acepta.
 
 ## 5. Nota para demos
 

@@ -15,7 +15,7 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 | [`docs/base-de-datos.md`](docs/base-de-datos.md) | Bases, esquemas y dueños, scripts de creación y convención de nombres (con ejemplos de SQL a mano) |
 | [`docs/catalogo-er.md`](docs/catalogo-er.md) | ER del esquema `catalogo`: tablas, restricciones, índices y cómo cambia el stock |
 | [`docs/pedidos-er.md`](docs/pedidos-er.md) | ER del esquema `pedidos`: tablas, restricciones, y qué consulta usa cada índice |
-| [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro por gRPC entre el worker y payments: contrato, resiliencia, seguridad e idempotencia |
+| [`docs/grpc-pagos.md`](docs/grpc-pagos.md) | Cobro y devolución por gRPC (worker y api → payments): contrato, resiliencia, seguridad e idempotencia |
 | [`docs/contratos.md`](docs/contratos.md) | Contratos entre módulos: gRPC de pagos, mensaje de la cola, endpoints internos de stock y OpenAPI; cómo se versionan |
 | [`docs/keycloak.md`](docs/keycloak.md) | Keycloak: realm, clients, flujos de login y de servicio, validación del token y tareas comunes |
 | [`docs/componentes-spof-cap.md`](docs/componentes-spof-cap.md) | Tabla de componentes del despliegue, puntos únicos de falla (probados) y análisis CAP |
@@ -31,7 +31,7 @@ Bocetos de pantallas (HTML interactivo): [`docs/boceto-pantallas.html`](docs/boc
 
 | Qué | Para qué |
 |---|---|
-| **Docker Desktop** (Windows o macOS) o Docker Engine con Compose v2 | Levantar todo el sistema. Es lo único obligatorio |
+| **Docker Desktop** (Windows o macOS) o Docker Engine, con **Docker Compose 2.20 o posterior** (`docker compose version`) | Levantar todo el sistema. Es lo único obligatorio |
 | ~1 GB de RAM libre para los contenedores y ~5 GB de disco | Medido el 29/11: los 8 contenedores usan 0,8 GB (Keycloak, 460 MB). El disco es para las imágenes y la caché de build |
 | Puertos libres: 3000, 5001, 5003, 5432, 5672, 8081 y 15672 | Web, API, gRPC de pagos, PostgreSQL, RabbitMQ, Keycloak y consola de RabbitMQ |
 | Opcional: .NET 10 SDK, Node 22 o superior y Python 3 | Tests (`dotnet test`), correr la web o la API fuera de Docker y los scripts de `tests/e2e/` |
@@ -47,7 +47,7 @@ docker compose ps              # esperar a que todo figure healthy (Keycloak es 
 ```
 
 - **Primera vez:** tarda unos minutos, porque descarga las imágenes y compila .NET y Angular.
-- **Las siguientes:** alrededor de un minuto (medido: 63 a 73 s).
+- **Las siguientes:** alrededor de un minuto (medido: entre 41 y 63 s).
 - **`.env`:** es opcional; si no existe, se usan los mismos valores de desarrollo.
 
 Al terminar, la tienda queda en http://localhost:3000. Para entrar, los usuarios de prueba son `cliente@mercadoya.local` / `Cliente123!` (compra) y `admin@mercadoya.local` / `Admin123!` (panel de administración).
@@ -61,7 +61,18 @@ Al terminar, la tienda queda en http://localhost:3000. Para entrar, los usuarios
 | PostgreSQL | `localhost:5432` | `mercadoya` / `mercadoya_dev` |
 | Payments (gRPC) | `localhost:5003` | Token de servicio de `orders-worker` |
 
-Con Docker Compose el checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Para que la API procese la compra dentro de la request, sin RabbitMQ ni worker, levantar con `CHECKOUT_MODE=Sync`. Si se corre la API con `dotnet run`, el valor de `appsettings.json` es `Sync`; para el modo asíncrono hay que definir `Checkout__Mode=Async` (y tener RabbitMQ y el worker).
+Con Docker Compose el checkout es asíncrono por defecto: la API publica el pedido en RabbitMQ y el worker ejecuta la SAGA. Si se corre la API con `dotnet run`, el valor de `appsettings.json` es `Sync`; para el modo asíncrono hay que definir `Checkout__Mode=Async` (y tener RabbitMQ y el worker).
+
+### Modo de respaldo: comprar sin RabbitMQ ni worker
+
+Si RabbitMQ o el worker fallan, la API puede procesar la compra dentro de la misma request: reserva el stock, cobra y confirma sin usar la cola. Desde la raíz del repo, en PowerShell:
+
+```powershell
+$env:CHECKOUT_MODE = "Sync"       # en bash: export CHECKOUT_MODE=Sync
+docker compose up -d payments web
+```
+
+Con eso se levantan PostgreSQL, Keycloak, Payments, la API y la web; el worker no. Si RabbitMQ no logra arrancar, Docker avisa `optional dependency "rabbitmq" failed to start` y sigue con lo demás: tarda segundos si RabbitMQ se cierra con un error, y hasta unos 2 minutos si queda colgado. Para volver al modo normal: `Remove-Item Env:CHECKOUT_MODE` (en bash, `unset CHECKOUT_MODE`) y `docker compose up -d`. La prueba completa está en [`docs/pruebas-de-fallo.md`](docs/pruebas-de-fallo.md), 2.16.
 
 ### Comprobar que anda
 
@@ -80,14 +91,16 @@ python tests/e2e/verificar_permisos.py             # 401/403 en todos los endpoi
 | `docker compose stop` / `docker compose start` | Detener y volver a arrancar, conservando los datos |
 | `docker compose up -d --build web` | Reconstruir un solo servicio después de cambiar su código |
 | `docker compose down` | Borrar los contenedores; **los datos se conservan** (volúmenes) |
-| `docker compose down -v && docker compose up -d --build` | **Reinicio desde cero:** borra los datos y vuelve a crear la base, el realm y la topología. Conviene hacerlo antes de una demo |
+| `docker compose down -v` y después `docker compose up -d --build` | **Reinicio desde cero:** borra los datos y vuelve a crear la base, el realm y la topología. Conviene hacerlo antes de una demo |
 
 ### Problemas frecuentes
 
 | Síntoma | Solución |
 |---|---|
 | `failed to connect to the docker API` | Docker Desktop no está abierto: abrirlo y esperar a que diga *Engine running* |
-| `port is already allocated` | Otro programa usa ese puerto: cerrarlo, o cambiar el lado izquierdo del `ports:` en `docker-compose.yml` |
+| `port is already allocated` | Otro programa usa ese puerto: cerrarlo. Si es el de PostgreSQL (5432), RabbitMQ (5672, 15672) o Payments (5003), también se puede cambiar el lado izquierdo del `ports:` en `docker-compose.yml`. Los de la web, la API y Keycloak (3000, 5001 y 8081) están fijos en la configuración de la web y del realm |
+| `dependency failed to start: container mercadoya-rabbitmq-1 is unhealthy` | RabbitMQ no arrancó, y tampoco el worker, que lo necesita. El catálogo y el panel andan; la causa está en `docker compose logs rabbitmq`. Mientras tanto se puede vender con el modo de respaldo (arriba) |
+| `Additional property required is not allowed` | La versión de Docker Compose es anterior a la 2.20: actualizar Docker Desktop |
 | `docker compose ps` muestra `starting` un rato | Normal en Keycloak (tarda unos 40 s): la api y el worker esperan a que esté listo |
 | La web muestra una versión vieja | `docker compose up -d --build web` y recargar sin caché (Ctrl+F5) |
 | Cambios en `infra/` (SQL, realm, colas) que no se aplican | Solo se aplican con los volúmenes vacíos: reinicio desde cero |
@@ -107,7 +120,7 @@ La api y el worker toman el secreto del client `orders-worker` del perfil de `Pr
 
 Usuarios de prueba del realm `mercadoya`: `admin@mercadoya.local` / `Admin123!` (rol `admin`) y `cliente@mercadoya.local` / `Cliente123!` (rol `cliente`). Los clientes que se registren por su cuenta reciben el rol `cliente`.
 
-Para reiniciar todo desde cero (scripts SQL, realm y topología se aplican solo en el primer arranque): `docker compose down -v && docker compose up -d --build`.
+Para reiniciar todo desde cero (scripts SQL, realm y topología se aplican solo en el primer arranque): `docker compose down -v` y después `docker compose up -d --build`.
 
 ### Documentación de la API (Swagger)
 
@@ -139,7 +152,7 @@ Los scripts de `infra/postgres/init/` se ejecutan en orden al crear el volumen:
 | `03-seed.sql` | Árbol del menú (6 categorías, 24 subcategorías, 96 hojas) y 24 productos con stock inicial |
 | `04-payments-schema.sql` | `PaymentRecord` con `OrderId` único |
 
-Importes en centavos. `Stock >= 0` está garantizado por un `CHECK`, y la unicidad de `(UserId, IdempotencyKey)`, `(OrderId, ProductId)` de la reserva y `OrderId` del pago sostiene la idempotencia. Por ahora **el SQL es la fuente de verdad del esquema**; los `DbContext` lo mapean sin migraciones.
+Importes en centavos. `Stock >= 0` está garantizado por un `CHECK`, y la unicidad de `(UserId, IdempotencyKey)`, `(OrderId, ProductId)` de la reserva y `OrderId` del pago sostiene la idempotencia. **El SQL es la fuente de verdad del esquema**; los `DbContext` lo mapean sin migraciones.
 
 ## Keycloak (`infra/keycloak/mercadoya-realm.json`)
 
@@ -167,9 +180,9 @@ Exchange `orders` → cola `orders` (quorum, `x-delivery-limit` 5) con DLX `orde
 | `Modules/Inventario` | Reserva atómica e idempotente, confirmación y liberación, endpoints internos de stock, ajuste del admin (`PATCH /api/v1/admin/products/{id}/stock`) e historial de stock con quién hizo cada movimiento (`GET /api/v1/admin/products/{id}/stock/history`) | Listo |
 | `Modules/Pedidos` | Entidades, máquina de estados, checkout (Sync y Async con RabbitMQ), pedidos del cliente y del admin, SAGA con compensación y resiliencia con Polly | Listo |
 | `MercadoYa.Api` | Host REST versionado (`/api/v1`, header `api-supported-versions`), Swagger, CORS, errores en ProblemDetails y health checks (`/health/live`, `/health/ready` en JSON) | Listo |
-| `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los pedidos Pendiente y los vence a los 15 min; 2 réplicas en Docker | Listo |
-| `MercadoYa.Payments` | Servicio gRPC de cobro simulado e idempotente, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
-| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (806 tests, todos correctos, y cobertura de 96,6 % sin el código generado, medidos el 08/12) |
+| `MercadoYa.Worker` | Consumidor de la cola `orders` que ejecuta la SAGA (reservar stock, cobrar, confirmar o compensar) y barredor que vuelve a publicar los que siguen Pendiente a los 2 min (a los 15 vencen); 2 réplicas en Docker | Listo |
+| `MercadoYa.Payments` | Servicio gRPC de cobro simulado y devolución, idempotentes, con BD propia; solo acepta el token de servicio de `orders-worker` (client credentials) | Listo. gRPC en `localhost:5003` (local y Docker); health checks en `localhost:5004` con `dotnet run` (en Docker, solo dentro del contenedor). Rechaza importes con `amount_cents % 1000 == 999` (por ejemplo un producto de $ 9,99) |
+| `tests/MercadoYa.Tests` | xUnit: dominio, checkout, SAGA, resiliencia, API y seguridad; con PostgreSQL y RabbitMQ reales (Testcontainers) | Listo (807 tests, todos correctos, y cobertura de 96,6 % sin el código generado, medidos el 08/12) |
 
 Contratos en `contracts/` (`payments.proto`, `order-requested.json` y `openapi-v1.json`, este último generado con el script de la sección Swagger).
 

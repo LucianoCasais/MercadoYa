@@ -28,8 +28,9 @@ El acta pide un "checkout con pago simulado". Un checkout hecho todo dentro de l
 | Riesgo | Qué se hizo |
 |---|---|
 | Que la infraestructura impida demostrar el sistema | Todo se levanta con un solo comando (`docker compose up -d --build`), con healthchecks y reinicio automático de los contenedores (`restart: unless-stopped`) |
-| Que RabbitMQ o el worker fallen y no haya compra posible | **Modo de respaldo `Sync`:** con `CHECKOUT_MODE=Sync` la API procesa la compra dentro de la misma request, sin RabbitMQ ni worker. Es el mismo código de checkout (lo prueban `CheckoutServiceTests`), y es el valor por defecto de `appsettings.json` |
-| Que el sistema se rompa al cambiar algo | 806 tests automáticos, checklist E2E de 36 comprobaciones, verificación de permisos y contrato OpenAPI contra la API real ([`verificacion.md`](./verificacion.md)) |
+| Que RabbitMQ o el worker fallen y no haya compra posible | **Modo de respaldo `Sync`:** con `CHECKOUT_MODE=Sync` la API procesa la compra dentro de la misma request, sin RabbitMQ ni worker. Es el mismo código de checkout (lo prueban `CheckoutServiceTests`), y es el valor por defecto de `appsettings.json`. Se levanta con un solo comando, aunque RabbitMQ no arranque ([README](../README.md)). El 08/12 se comprobó así, sin RabbitMQ ni worker: comprar, rechazar un pago, cancelar con devolución y entregar funcionaron igual. La prueba está en [`pruebas-de-fallo.md`](./pruebas-de-fallo.md), 2.16 |
+| Que se sigan sumando piezas de infraestructura | No hay API Gateway, BFF ni WebSockets, porque el sistema no los necesita: el motivo de cada uno está en [`arquitectura-general.md`](./arquitectura-general.md), 2.1 |
+| Que el sistema se rompa al cambiar algo | 807 tests automáticos, checklist E2E de 36 comprobaciones, verificación de permisos y contrato OpenAPI contra la API real ([`verificacion.md`](./verificacion.md)) |
 | Que un fallo no se pueda reproducir o explicar | [`pruebas-de-fallo.md`](./pruebas-de-fallo.md): cada escenario tiene su test y su prueba manual con pasos y resultado |
 | Que el alcance siga creciendo | Las exclusiones del acta se respetan (sección 4) y lo agregado después de la devolución es corrección de lo observado, no funciones nuevas |
 

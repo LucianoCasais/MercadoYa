@@ -23,7 +23,7 @@
 <line x1="44" y1="151" x2="448" y2="151" stroke="#eeeeea" stroke-width="1"/>
 <text x="88" y="166" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Name</text>
 <text x="208" y="166" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(80)</text>
-<text x="304" y="166" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">obligatorio</text>
+<text x="304" y="166" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK con texto</text>
 <line x1="44" y1="172" x2="448" y2="172" stroke="#eeeeea" stroke-width="1"/>
 <text x="46" y="187" font-size="10" font-weight="700" fill="#c8102e" text-anchor="start">FK</text>
 <text x="88" y="187" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ParentId</text>
@@ -43,7 +43,7 @@
 <text x="46" y="268" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">    repetidos entre hermanas ni entre raíces</text>
 <text x="46" y="285" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">FK (ParentId, ParentLevel) → (Id, Level) y Level = ParentLevel + 1:</text>
 <text x="46" y="302" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">    sin ciclos ni cuarto nivel</text>
-<rect x="36" y="390" width="420" height="263" rx="10" fill="#ffffff" stroke="#c8102e" stroke-width="1.5"/>
+<rect x="36" y="390" width="420" height="259" rx="10" fill="#ffffff" stroke="#c8102e" stroke-width="1.5"/>
 <rect x="36" y="390" width="420" height="30" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
 <text x="48" y="410" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Product</text>
 <text x="446" y="410" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="end">módulo Catálogo</text>
@@ -80,13 +80,10 @@
 <text x="88" y="582" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Active</text>
 <text x="208" y="582" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">boolean</text>
 <text x="304" y="582" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">default true · baja lógica</text>
-<line x1="44" y1="588" x2="448" y2="588" stroke="#eeeeea" stroke-width="1"/>
-<text x="88" y="603" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">xmin</text>
-<text x="208" y="603" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">(sistema)</text>
-<text x="304" y="603" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">concurrencia optimista (EF)</text>
-<line x1="36" y1="613" x2="456" y2="613" stroke="#c8102e" stroke-width="0.8" stroke-opacity="0.5"/>
-<text x="46" y="625" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">IX (Name, Id): listado ordenado · IX CategoryId WHERE Active</text>
-<text x="46" y="642" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">GIN trigramas de translate(lower(Name)): búsqueda sin tildes</text>
+<line x1="36" y1="592" x2="456" y2="592" stroke="#c8102e" stroke-width="0.8" stroke-opacity="0.5"/>
+<text x="46" y="604" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">IX (Name, Id): listado paginado, ordenado por nombre</text>
+<text x="46" y="621" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">IX GIN de trigramas (nombre sin tildes): búsqueda</text>
+<text x="46" y="638" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">Sin IX por CategoryId: el catálogo no filtra por categoría</text>
 <rect x="540" y="100" width="410" height="263" rx="10" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
 <rect x="540" y="100" width="410" height="30" rx="10" fill="#e8f5ec" stroke="#2e7d4f" stroke-width="1.5"/>
 <text x="552" y="120" font-size="13" font-weight="700" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">StockMovement</text>
@@ -103,7 +100,7 @@
 <line x1="548" y1="172" x2="942" y2="172" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="187" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Delta</text>
 <text x="712" y="187" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">integer</text>
-<text x="808" y="187" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">CHECK &lt;&gt; 0 (+ entra, − sale)</text>
+<text x="808" y="187" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">&lt;&gt; 0 (+ entra, − sale)</text>
 <line x1="548" y1="193" x2="942" y2="193" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="208" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">Reason</text>
 <text x="712" y="208" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(20)</text>
@@ -120,7 +117,7 @@
 <line x1="548" y1="256" x2="942" y2="256" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="271" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ActorId</text>
 <text x="712" y="271" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(64)</text>
-<text x="808" y="271" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">sub de Keycloak (solo Admin)</text>
+<text x="808" y="271" font-size="11" font-weight="400" fill="#1d1d1b" text-anchor="start">sub, solo si es Admin</text>
 <line x1="548" y1="277" x2="942" y2="277" stroke="#eeeeea" stroke-width="1"/>
 <text x="592" y="292" font-size="12" font-weight="400" fill="#1d1d1b" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">ActorName</text>
 <text x="712" y="292" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-family="Consolas, 'Cascadia Mono', monospace">varchar(150)</text>
@@ -174,7 +171,7 @@
 <line x1="1012" y1="186" x2="1228" y2="186" stroke="#555555" stroke-width="0.8" stroke-opacity="0.5"/>
 <text x="1022" y="198" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">solo se referencia por id</text>
 <polyline points="456,183 478,183 478,141 456,141" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
-<text x="484" y="166" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">agrupa</text>
+<text x="472" y="197" font-size="11" font-weight="400" fill="#5b5b55" text-anchor="start" font-style="italic">agrupa</text>
 <text x="460" y="136" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">0..1</text>
 <text x="460" y="197" font-size="10.5" font-weight="400" fill="#5b5b55" text-anchor="start">N</text>
 <polyline points="150,313 150,390" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
@@ -204,7 +201,7 @@
 <text x="552" y="678" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">GET /api/v1/categories devuelve la lista plana con parentId.</text>
 <rect x="16" y="726" width="1228" height="80" rx="10" fill="#ffffff" stroke="#c9c9c0" stroke-width="1.2"/>
 <text x="30" y="748" font-size="12" font-weight="700" fill="#1d1d1b" text-anchor="start">Referencias</text>
-<text x="30" y="770" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">PK clave primaria · FK clave foránea · ref referencia por id, sin FK · UQ único · IX índice · (API) lo valida la API, no la base</text>
+<text x="30" y="770" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">PK clave primaria · FK clave foránea · ref referencia por id, sin FK · UQ único · IX índice · CHECK regla que garantiza la base</text>
 <polyline points="30,790 80,790" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
 <text x="90" y="794" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="start">clave foránea (la base garantiza la relación)</text>
 <polyline points="400,790 450,790" fill="none" stroke="#333333" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>

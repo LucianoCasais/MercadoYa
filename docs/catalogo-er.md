@@ -116,7 +116,7 @@ Toda operación que toca el stock es **atómica**: ocurre dentro de una sola tra
 | Baja / reactivación | Admin | Solo cambia `Active`: el stock no se toca | — |
 
 - **Idempotencia:**
-  - **Reserva:** repetir la del mismo pedido no descuenta dos veces, gracias a la clave primaria `(OrderId, ProductId)` y a la consulta previa.
+  - **Reserva:** repetir la del mismo pedido no descuenta dos veces, gracias a la clave primaria `(OrderId, ProductId)` y a la consulta previa. Solo la clave repetida cuenta como "ya reservado": ante cualquier otro error al guardar, la reserva falla y no se cobra un pedido sin stock descontado.
   - **Confirmación:** repetirla responde 200 sin cambiar nada.
   - **Liberación:** repetirla tampoco devuelve el stock dos veces, aunque la cancelación del admin y la compensación del worker lleguen juntas.
   - **Confirmación y liberación a la vez:** gana una de las dos sentencias. O la reserva queda `Confirmada` con el stock vendido, o queda `Liberada` con el stock devuelto una vez, y la confirmación responde 409.

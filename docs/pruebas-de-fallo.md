@@ -36,14 +36,14 @@ Para correr solo los que no lo necesitan: `dotnet test --filter "Category!=Integ
 
 ### 1.1 Los cuatro escenarios críticos
 
-Son los escenarios que justifican la arquitectura (devolución de la segunda entrega, punto 3). Cada uno tiene tests de integración contra PostgreSQL o RabbitMQ reales, tests unitarios de la lógica y una comprobación con el sistema levantado. La última corrida completa (08/12/2026) dio 806 de 806 tests y 36 de 36 en el checklist E2E ([`verificacion.md`](./verificacion.md)).
+Son los escenarios que justifican la arquitectura (devolución de la segunda entrega, punto 3). Cada uno tiene tests de integración contra PostgreSQL o RabbitMQ reales, tests unitarios de la lógica y una comprobación con el sistema levantado. La última corrida completa (08/12/2026) dio 807 de 807 tests y 36 de 36 en el checklist E2E ([`verificacion.md`](./verificacion.md)).
 
 | Escenario | Tests de integración (base o broker reales) | Tests unitarios | Con el sistema levantado |
 |---|---|---|---|
 | **Dos compras simultáneas de la última unidad** | `LastStockSagaTests.Dos_compras_del_ultimo_stock_una_queda_Confirmada_y_la_otra_Rechazada_por_SinStock` (la SAGA real sobre PostgreSQL); `LastStockSagaTests.Veinte_pedidos_sobre_cinco_unidades_confirman_exactamente_cinco`; `StockConcurrencyTests.Dos_compras_del_ultimo_stock_solo_una_gana` y `Veinte_compras_sobre_cinco_unidades_confirman_exactamente_cinco_y_nunca_hay_stock_negativo` | `OrderSagaProcessorTests.Sin_stock_rechaza_sin_cobrar_ni_liberar` | Checklist E2E, punto 10; prueba manual 2.5 |
 | **Doble clic con la misma `Idempotency-Key`** | `StockConcurrencyTests.El_mismo_pedido_enviado_varias_veces_a_la_vez_descuenta_una_sola_vez`; `LastStockSagaTests.El_mismo_mensaje_procesado_a_la_vez_por_dos_workers_descuenta_el_stock_una_sola_vez`; `CheckoutApiTests.Doble_clic_con_varias_requests_a_la_vez_y_la_misma_clave_deja_un_solo_pedido_y_descuenta_el_stock_una_vez` (8 `POST /api/v1/orders` simultáneos contra PostgreSQL real). La base lo garantiza con `UNIQUE (UserId, IdempotencyKey)` | `CheckoutServiceTests.Reintento_con_la_misma_clave_devuelve_el_mismo_pedido_sin_reservar_otra_vez`, `..._en_otro_orden_es_el_mismo_pedido`, `Misma_clave_con_otro_carrito_en_una_carrera_tambien_es_409` y `Un_reintento_con_la_misma_clave_no_duplica_el_historial`; `CheckoutAsyncTests.Async_reintento_con_la_misma_clave_no_publica_otra_vez` | `python tests/e2e/prueba_idempotencia.py` (prueba manual 2.12) |
 | **Pago rechazado con devolución de stock** | `LastStockSagaTests.El_pago_rechazado_devuelve_el_stock_reservado` y `Con_Payments_caido_el_pedido_se_rechaza_y_el_stock_se_libera` | `OrderSagaProcessorTests.Pago_rechazado_libera_el_stock_y_rechaza` y `Payments_caido_libera_el_stock_y_rechaza_por_pago_no_disponible` | Checklist E2E, puntos 5 ($ 9,99 → `PagoFallido`, el stock vuelve) y 11 (Payments caído) |
-| **Broker caído** | `OrderSagaRabbitTests.Con_RabbitMQ_caido_el_publisher_falla_enseguida_y_no_queda_nada_publicado` (el publisher real contra un broker que no responde falla en menos de 15 s, y la cola real queda vacía); `Un_pedido_publicado_con_el_worker_apagado_se_conserva_y_se_confirma_al_arrancar` | `CheckoutAsyncTests.Async_con_RabbitMQ_caido_rechaza_el_pedido_con_BrokerNoDisponible`; `PendingOrderSweeperTests` (pedido guardado sin publicar) | Checklist E2E, puntos 12 a 14 (503 y `BrokerNoDisponible`, el catálogo sigue andando, y al volver se confirma una compra); pruebas manuales 2.1 y 2.8 |
+| **Broker caído** | `OrderSagaRabbitTests.Con_RabbitMQ_caido_el_publisher_falla_enseguida_y_no_queda_nada_publicado` (el publisher real contra un broker que no responde falla en menos de 15 s, y la cola real queda vacía); `Un_pedido_publicado_con_el_worker_apagado_se_conserva_y_se_confirma_al_arrancar` | `CheckoutAsyncTests.Async_con_RabbitMQ_caido_rechaza_el_pedido_con_BrokerNoDisponible`; `PendingOrderSweeperTests` (pedido guardado sin publicar) | Checklist E2E, puntos 12 a 14 (503 y `BrokerNoDisponible`, el catálogo sigue andando, y al volver se confirma una compra); pruebas manuales 2.1, 2.8 y 2.16 (comprar sin RabbitMQ) |
 
 **Cómo se prueba el doble clic.** `CheckoutApiTests` manda 8 `POST /api/v1/orders` a la vez con la misma `Idempotency-Key` contra la API completa en memoria y PostgreSQL real (checkout en modo Sync). Comprueba que todas responden 200 con el mismo pedido, que queda una sola fila para la clave y que el stock se descontó una sola vez. El cobro se simula en memoria y el stock es el real (el cliente de stock del test entra por los endpoints internos de la misma API). La carrera con otro carrito (409) sigue probándose con un repositorio simulado, y `prueba_idempotencia.py` repite la request contra el sistema levantado, una después de otra.
 
@@ -285,6 +285,35 @@ PostgreSQL cuenta caracteres y JavaScript cuenta unidades UTF-16 (un emoji vale 
 3. En el checkout, elegir **Envío a domicilio** y escribir como dirección `🏠🏠🏠` (3 emojis; el mínimo es 5). **Esperado:** el formulario marca la dirección como inválida y no deja avanzar. Con `🏠🏠🏠🏠🏠` (5) la acepta.
 4. Para ver que la API también lo rechaza sin el formulario (la respuesta tiene que ser un 400 y no un 500, y el pedido tiene que seguir `Confirmado`): lo comprueban `TextLimitsApiTests` y `TextParityStoreTests` en `dotnet test`.
 
+### 2.16 Modo de respaldo `Sync`: comprar sin RabbitMQ ni worker
+
+Es la respuesta al riesgo de que la infraestructura agregada impida demostrar el sistema (devolución de la segunda entrega, punto 3). Con `CHECKOUT_MODE=Sync` la `api` hace los pasos de la SAGA dentro de la request, sin usar RabbitMQ ni el worker: reserva, cobra por gRPC y confirma, o compensa. Todos los comandos son de PowerShell, desde la raíz del repo.
+
+1. Dejar a RabbitMQ sin poder arrancar, con la contraseña inválida de 2.14, y apagar los workers:
+   ```powershell
+   $env:RABBITMQ_PASSWORD = "con espacio"
+   docker compose stop worker
+   ```
+2. Levantar lo demás en modo `Sync`:
+   ```powershell
+   $env:CHECKOUT_MODE = "Sync"
+   docker compose up -d payments web
+   docker compose ps
+   docker compose exec api printenv Checkout__Mode
+   ```
+   **Esperado:** `up` avisa `optional dependency "rabbitmq" failed to start` y termina bien. A los pocos segundos, `postgres`, `keycloak`, `payments` y `api` en `healthy` y `web` en `Up`; `rabbitmq` en `Restarting`, `worker` no aparece, y el último comando responde `Sync`.
+3. En la web, comprar un producto. **Esperado:** la confirmación trae el pedido ya `Confirmado`, sin pasar por la espera de `Pendiente`; el stock baja, la reserva queda `Confirmada` y el cobro, `Aprobado`.
+4. Comprar una unidad de un producto de $ 9,99. **Esperado:** `Rechazado (PagoFallido)` y el stock vuelve.
+5. En el panel, cancelar el pedido del paso 3 con un motivo. **Esperado:** `Cancelado`, el cobro queda `Reembolsado` y el stock vuelve. En el historial, el paso a `Confirmado` figura a nombre de `Checkout (API)` en lugar de `SAGA (worker)`.
+6. Volver al modo normal:
+   ```powershell
+   Remove-Item Env:CHECKOUT_MODE, Env:RABBITMQ_PASSWORD
+   docker compose up -d
+   ```
+   **Esperado:** los 8 contenedores levantados, `docker compose exec api printenv Checkout__Mode` responde `Async` y una compra se confirma por el worker.
+
+**Por qué la `api` arranca sin RabbitMQ.** En el compose espera a que esté `healthy`, pero la dependencia es opcional (`required: false`, Docker Compose 2.20 o posterior): si RabbitMQ no arranca, la `api` y la `web` levantan igual. Para el `worker` es obligatoria, porque sin la cola no tiene nada que hacer. Por eso el paso 2 nombra los servicios: `docker compose up -d` a secas también levanta la `api` y la `web`, pero intenta arrancar el `worker` y termina con `dependency failed to start`.
+
 ## 3. Registro de resultados
 
 Cada escenario se comprueba de dos maneras: el test automático (sección 1) y la prueba manual con el sistema completo (sección 2). La columna *Manual* se completa con fecha y resultado cada vez que se corre; la verificación desde cero del 25/11 (checklist E2E, [verificacion.md](verificacion.md)) cubrió los escenarios que figuran con esa fecha.
@@ -306,16 +335,25 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.13 Reinicio automático | Ninguno (solo manual) | OK | 04/12 | La política es `unless-stopped`. Con `docker exec mercadoya-api-1 sh -c "kill 1"` la api volvió sola a `Up (healthy)` en menos de 30 s y `RestartCount` dio 1. Con `docker kill` la api no volvió (se toma como parada manual), y `payments`, parado con `docker compose stop`, siguió detenido hasta el `start`. Reinicio de Docker Desktop: en el segundo intento, con `payments` recién recreado y sin otros proyectos de Docker, volvieron solos los 8 contenedores (`Up About a minute`, `CREATED` anterior al reinicio) y quedaron `healthy` los que tienen healthcheck. En el primer intento volvieron 7: `payments` quedó `Exited (128)` (sin el puerto 5003 publicado) mientras otro proyecto de Docker (`seat-reservation`) también arrancó; se sospecha que ocupó un puerto, pero no se comprobó. Después, ya levantado, `payments` quedó `unhealthy` por un error de DNS al resolver `postgres` hasta que se lo recreó con `docker compose up -d --force-recreate payments` |
 | 2.14 Contraseña de RabbitMQ desde `.env` | Ninguno (solo manual) | OK | 04/12 | Con `RABBITMQ_PASSWORD=Otra.Clave-2026` y el volumen del broker vacío: la consola respondió 200 con la clave nueva y 401 con `mercadoya_dev`; api y worker quedaron `healthy` y una compra se confirmó. Con una contraseña con espacio, el contenedor de RabbitMQ no arrancó y el log dijo que la contraseña tiene caracteres no permitidos (se reinició en bucle por la política de reinicio). Al volver al valor por defecto, la consola respondió 200 con `mercadoya_dev` y los servicios quedaron `healthy` |
 | 2.15 Textos con emojis | `TextLimitsApiTests`, `TextParityStoreTests`, `TextRulesTests`, `AdminOrderServiceTests` | OK | 04/12 | Se alineó el formulario web con la API (`charLength`). Pasos 1 a 3 en el navegador (web reconstruida con `docker compose up -d --build`): el contador cuenta emojis como 1 carácter y el botón/validación se habilitan igual que lo hace la API. Después, `checklist_e2e.py`: 36 de 36 OK |
+| 2.16 Modo de respaldo `Sync` | `CheckoutServiceTests`, `CheckoutApiTests` | OK | 08/12 | En un sistema creado desde cero, con RabbitMQ detenido y sin worker: compra `Confirmado` en una sola respuesta (3 s la primera después de arrancar; las siguientes, 0,2 s), stock −1, reserva `Confirmada` y cobro `Aprobado`. Repetir la misma clave devolvió el mismo pedido. La compra de $ 9,99 quedó `Rechazado (PagoFallido)` y el stock volvió. Cancelar devolvió el cobro y el stock, y entregar también funcionó. En el navegador, una compra con retiro y otra con envío, las dos `Confirmado`. Al volver al modo normal, `checklist_e2e.py`: 36 de 36 OK. Con un RabbitMQ que no arranca, el compose de ese momento no levantaba ni la `api` ni la `web`; se corrigió el mismo día y se repitió la prueba. Con la contraseña inválida y ningún dato creado, `docker compose up -d payments web` dejó todo andando en 38 s y las mismas comprobaciones dieron bien; con un RabbitMQ colgado tardó 109 s. En modo normal y con RabbitMQ roto, el catálogo y el panel respondieron 200 y la compra, 503. Al volver, otra vez 36 de 36 |
 
 La devolución al rechazar por `PagoNoDisponible` (nota de 2.2) se agregó después de la corrida del 28/11 y se comprobó el 04/12 con dos corridas: `payments` apagado todo el tiempo y `payments` que vuelve antes de agotar las entregas (ver la fila de 2.2).
 
 Estado de la cola de errores al cerrar cada corrida: `orders.dead` debe estar en 0 (sección 4).
 
-Para completar una fila pendiente: correr el escenario de la sección 2, anotar la fecha y escribir en *Observado* lo que se vio (estado final del pedido, stock, logs relevantes). Si el resultado no coincide con lo esperado, la fila se marca **Falla** y el hallazgo se agrega a [verificacion.md](verificacion.md) (sección *Hallazgos abiertos*).
+Para completar una fila pendiente: correr el escenario de la sección 2, anotar la fecha y escribir en *Observado* lo que se vio (estado final del pedido, stock, logs relevantes). Si el resultado no coincide con lo esperado, la fila se marca **Falla** y el hallazgo se agrega a [verificacion.md](verificacion.md) (sección 4, *Hallazgos*).
 
 ## 4. Cómo leer `orders.dead`
 
 La cola `orders.dead` debería estar siempre en 0. Si aparece un mensaje, es un caso que la SAGA no pudo resolver sola:
 
-- JSON ilegible o pedido inexistente: se descarta tras revisar el contenido en Management (*Get messages*).
-- Compensación que falló 5 veces: el pedido figura `Rechazado`, pero puede haber stock reservado sin devolver. Se corrige liberando la reserva con el endpoint interno de stock (`POST /internal/v1/stock/reservations/{orderId}/release`, requiere el token de servicio `orders-worker`) y se descarta el mensaje.
+- **JSON ilegible o pedido inexistente:** se descarta tras revisar el contenido en Management (*Get messages*).
+- **Compensación que falló en las 6 entregas** (la primera y 5 reentregas): el pedido figura `Rechazado`, pero puede haber stock o un cobro sin devolver. Con Inventario y Payments funcionando, se vuelve a publicar el mensaje:
+  1. En la cola `orders.dead`, *Get messages* y copiar el contenido (*Payload*).
+  2. En el exchange `orders`, *Publish message* con routing key `order.requested` y ese contenido.
+  3. El worker ve el pedido ya rechazado y repite solo la compensación: devuelve el stock y el cobro, sin reservar ni cobrar otra vez. Repetirla es seguro (es idempotente).
+  4. Descartar el mensaje original (*Purge Messages* en `orders.dead`).
+- **Reserva que no se pudo confirmar:** el pedido está `Confirmado` y el stock, descontado; solo falta la marca `Confirmada` de la reserva. Se arregla igual, volviendo a publicar el mensaje.
+- **Base de datos caída durante todas las entregas:** el pedido sigue `Pendiente`. El barredor lo vuelve a publicar solo a los 2 min y, si pasaron 15, vence. El mensaje que quedó en `orders.dead` se descarta.
+
+Liberar la reserva a mano (`POST /internal/v1/stock/reservations/{orderId}/release`) y descartar el mensaje no alcanza, porque no devuelve el cobro. Comprobado el 08/12 con un cobro que se había aplicado sin que llegara la respuesta: después de liberar la reserva seguía `Aprobado`; al volver a publicar el mensaje pasó a `Reembolsado`.

@@ -9,9 +9,9 @@ Pagos y Procesamiento de pedidos dependen uno del otro, igual que Procesamiento 
 
 | Contrato | Archivo | Quién llama → quién responde | Responsables | Qué impide que las dos puntas se separen |
 |---|---|---|---|---|
-| Cobro y devolución por gRPC (`payments.v1`) | `contracts/payments.proto` | Worker (SAGA) y `api` (cancelación del admin) → `payments` | Luciano (servidor, Pagos) y Diego (cliente, Procesamiento de pedidos) | El cliente y el servidor se generan del mismo archivo en cada compilación |
-| Mensaje `OrderRequested` | `contracts/order-requested.json` | `api` publica → worker consume, por la cola `orders` | Diego (los dos lados) | Un solo tipo de C# para publicar y leer, y un test que compara sus nombres con el archivo |
-| Endpoints internos de stock (`/internal/v1/stock/**`) | `contracts/openapi-v1.json` | Worker (y la `api` en modo `Sync`) → Inventario | Luciano (Inventario) y Diego (cliente, `HttpStockClient`) | Tests del cliente y del servidor, y el control del archivo contra la API levantada |
+| Cobro y devolución por gRPC (`payments.v1`) | `contracts/payments.proto` | Worker (SAGA) y `api` (cancelación del admin; en modo `Sync`, también la compra) → `payments` | Luciano (servidor, Pagos) y Diego (cliente, Procesamiento de pedidos) | El cliente y el servidor se generan del mismo archivo en cada compilación |
+| Mensaje `OrderRequested` | `contracts/order-requested.json` | `api` publica al crear el pedido, y el barredor del worker lo vuelve a publicar si sigue `Pendiente` a los 2 min → worker consume, por la cola `orders` | Diego (los dos lados) | Un solo tipo de C# para publicar y leer, y un test que compara sus nombres con el archivo |
+| Endpoints internos de stock (`/internal/v1/stock/**`) | `contracts/openapi-v1.json` | Worker (SAGA) y `api` (cancelación del admin; en modo `Sync`, también la compra) → Inventario | Luciano (Inventario) y Diego (cliente, `HttpStockClient`) | Tests del cliente y del servidor, y el control del archivo contra la API levantada |
 | API REST pública y de administración (`/api/v1/**`) | `contracts/openapi-v1.json` | Web, Postman → `api` | Los dos | `python tests/e2e/exportar_openapi.py --check` y `SwaggerTests` |
 
 ## 2. Cobro y devolución por gRPC (`payments.v1`)
@@ -44,7 +44,7 @@ service Payments {
 | Formato | JSON en camelCase |
 | Campos | `orderId` (GUID), `userId` (`sub` de Keycloak), `items` (`productId`, `quantity`) y `totalCents` |
 | Propiedades del mensaje | Persistente, `content-type: application/json`, `message-id` = `orderId`, `correlation-id` y header `X-Correlation-Id` |
-| Definición en el código | `OrderRequested` y `OrderItemMessage` en `src/MercadoYa.Shared/Contracts.cs`: el mismo tipo para publicar (`api`) y para leer (worker) |
+| Definición en el código | `OrderRequested` y `OrderItemMessage` en `src/MercadoYa.Shared/Contracts.cs`: el mismo tipo para publicar (`api` y barredor del worker) y para leer (worker) |
 | Ejemplo | `contracts/order-requested.json` |
 
 - **Tests del contrato** (`CheckoutAsyncTests`):
@@ -63,7 +63,7 @@ service Payments {
 | `POST /internal/v1/stock/reservations/{orderId}/release?reason=` | Devuelve el stock. `reason`: `Liberacion` (por defecto, compensación de la SAGA) o `Cancelacion` (cancelación del admin) | 200 (también al repetir); 400 motivo desconocido |
 
 - **Acceso:** los tres exigen el token del client `orders-worker`. Sin token responden 401; con el token de un usuario, aunque sea admin, 403.
-- **Cliente:** `HttpStockClient` (módulo Pedidos). En el worker va envuelto en Polly (reintentos, timeout y circuit breaker). En la `api` (modo `Sync`) no reintenta, porque se llama a sí misma dentro de la request del usuario. Si Inventario no responde, el pedido termina `Rechazado (StockNoDisponible)`.
+- **Cliente:** `HttpStockClient` (módulo Pedidos). En el worker va envuelto en Polly (reintentos, timeout y circuit breaker). En la `api` (cancelación del admin y modo `Sync`) no reintenta, porque se llama a sí misma dentro de la request del usuario. Si Inventario no responde, la compra termina `Rechazado (StockNoDisponible)`; la cancelación da error, el pedido sigue `Confirmado` y el admin la repite.
 - **Tests:**
   - `HttpStockClientTests`: lo que manda el cliente y cómo interpreta cada respuesta.
   - `ApiTests`: los endpoints reales con su token, por ejemplo `Confirmar_la_reserva_responde_200_y_repetirla_tambien`.
@@ -71,7 +71,7 @@ service Payments {
 
 ## 5. API REST (`openapi-v1.json`)
 
-- **De dónde sale:** se genera desde la API levantada (`/swagger/v1/swagger.json`) con `python tests/e2e/exportar_openapi.py`. Con `--check` no escribe nada y sale con error si el archivo y la API difieren. Última comprobación: 05/12/2026.
+- **De dónde sale:** se genera desde la API levantada (`/swagger/v1/swagger.json`) con `python tests/e2e/exportar_openapi.py`. Con `--check` no escribe nada y sale con error si el archivo y la API difieren. Última comprobación: 08/12/2026.
 - **Qué controla `SwaggerTests`:**
   - El esquema de seguridad Bearer.
   - El candado y las respuestas 401 y 403, solo en los endpoints protegidos.

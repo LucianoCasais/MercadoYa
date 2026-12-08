@@ -22,6 +22,8 @@ public static class KeycloakAuthExtensions
             {
                 ValidateIssuer = true, ValidIssuer = kc["Issuer"],
                 ValidateAudience = true, ValidAudience = kc["Audience"],
+                // Tolerancia por relojes desparejos. Por defecto son 5 minutos, lo mismo que dura un token: se lo aceptaba hasta 10.
+                ClockSkew = TimeSpan.FromSeconds(30),
                 RoleClaimType = ClaimTypes.Role
             };
             o.Events = new JwtBearerEvents { OnTokenValidated = c => { MapRealmRoles(c.Principal); return Task.CompletedTask; } };
