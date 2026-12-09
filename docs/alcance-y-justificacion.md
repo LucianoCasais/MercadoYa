@@ -1,6 +1,6 @@
 # MercadoYa — Alcance del acta, lo que se agregó y por qué
 
-> **Estado:** borrador para revisar entre los dos integrantes. Responde al punto 3 de la devolución de la segunda entrega (*alcance y riesgo técnico*, *exclusiones del acta*, *distribución del trabajo*). Cada integrante revisa y completa su parte antes de la defensa.
+> **Estado:** revisado el 09/12/2026. Responde al punto 3 de la devolución de la segunda entrega (*alcance y riesgo técnico*, *exclusiones del acta*, *distribución del trabajo*).
 > **Documentos relacionados:** [`arquitectura-general.md`](./arquitectura-general.md) · [`mensajeria.md`](./mensajeria.md) · [`grpc-pagos.md`](./grpc-pagos.md) · [`consistencia-eventual.md`](./consistencia-eventual.md) · [`verificacion.md`](./verificacion.md)
 
 ## 1. Qué dice el acta y qué tiene el sistema
@@ -47,4 +47,12 @@ El acta pide un "checkout con pago simulado". Un checkout hecho todo dentro de l
 
 ## 5. Reparto del trabajo
 
-El listado de módulos del 24/11 asignaba a Luciano cuatro módulos (Catálogo, Inventario, Pagos y Seguridad) y a Diego dos (Pedidos y Procesamiento de pedidos); los módulos de web, base de datos, infraestructura, pruebas y documentación son de los dos. La carga no es equivalente módulo a módulo: Pedidos y Procesamiento concentran la lógica de consistencia (SAGA, idempotencia, concurrencia, vencimiento, cancelación con devolución).
+El listado de módulos del 24/11 asignaba a Luciano cuatro módulos (Catálogo, Inventario, Pagos y Seguridad) y a Diego dos (Pedidos y Procesamiento de pedidos); los módulos de web, base de datos, infraestructura, pruebas y documentación son de los dos. La carga real fue parecida aunque la cantidad de módulos no lo sea: Pedidos y Procesamiento son dos módulos que concentran la lógica de consistencia (SAGA, idempotencia, concurrencia, vencimiento, cancelación con devolución).
+
+| Integrante | Horas del acta | Horas reales | Desvío |
+|---|---|---|---|
+| Luciano | 40 h | 70 h | +30 h |
+| Diego | 40 h | 65 h | +25 h |
+| **Total** | **80 h** | **135 h** | **+55 h** |
+
+Además de sus módulos, Luciano dedicó horas a pruebas y revisión: las pruebas desde cero y de caídas, y la revisión de la parte de Diego, que le avisaba los errores para que los corrigiera él. El plazo del 14/12 se respeta; el límite de 80 h no. El desvío estaba previsto en parte: el plan de trabajo del 15/11/2026 estimaba unas 115 h (80 h para lo que pide el acta y 35 h por la profundidad técnica: RabbitMQ, SAGA y gRPC) y lo dejaba registrado como riesgo. Después se sumaron las correcciones de la devolución; el detalle por tarea está en el documento final (sección 11).
