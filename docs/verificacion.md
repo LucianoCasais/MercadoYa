@@ -3,19 +3,19 @@
 Evidencia de que el sistema cumple los indicadores del acta. Cada fila dice cómo se comprobó y qué resultó.
 El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas-de-fallo.md).
 
-**Última verificación desde cero: 08/12/2026** (secciones 4.3 y 4.4). Las anteriores fueron el 25/11, el 27/11 y el 07/12.
+**Última verificación desde cero: 09/12/2026** (sección 4.5). Las anteriores fueron el 25/11, el 27/11, el 07/12 y el 08/12.
 
 ## 1. Indicadores
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12, tres veces desde cero: con las correcciones de Pedidos, con las de ese día y con el cambio del compose (secciones 4.3 y 4.4); y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12, tres veces desde cero: con las correcciones de Pedidos, con las de ese día y con el cambio del compose (secciones 4.3 y 4.4), y el 09/12, la prueba final desde cero con el último código (sección 4.5); y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
 | Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,2 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (08/12, con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12 y el 08/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (08/12) | **96,6 %** de líneas y 91,4 % de ramas. Contando el código generado: 78,4 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones y revisión final (secciones 4.1 a 4.4) | Ninguno crítico. De los veinte hallazgos hay diecinueve resueltos y uno abierto, menor y en Pedidos (sección 4) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones, revisión final y prueba final (secciones 4.1 a 4.5) | Ninguno crítico. De los veinte hallazgos hay diecinueve resueltos y uno abierto, menor y en Pedidos (sección 4) |
 
 ### Cobertura por proyecto (08/12/2026, 807 tests)
 
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 08/12/2026, 36 de 36 OK, tanto sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores como sobre uno creado desde cero. Las del 07/12 dieron lo mismo. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 09/12/2026, 36 de 36 OK sobre un sistema creado desde cero con el último código, antes y después de probar el modo de respaldo. Las del 07/12 y el 08/12 dieron lo mismo, también sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -208,6 +208,21 @@ Se comparó cada documento de catálogo, inventario, pagos, seguridad y los comp
 - **Cola de errores:** el procedimiento escrito para un mensaje en `orders.dead` devolvía el stock, pero no el cobro. Se reprodujo con Payments apagado y un cobro que había quedado aplicado, y se corrigió: se vuelve a publicar el mensaje y el worker devuelve los dos ([pruebas-de-fallo.md](pruebas-de-fallo.md), sección 4).
 - **Sistema creado desde cero con estas correcciones,** en un proyecto de Docker aparte: todo sano en 41 s; checklist 36 de 36, colección de Postman 37 de 37, permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento. Los 807 tests, todos correctos.
 - **Modo de respaldo con un solo comando:** después de hacer opcional a RabbitMQ para la API en el compose, se repitió todo desde cero. Con un RabbitMQ que no arranca, el sistema quedó andando en 38 s y se pudo comprar, rechazar un pago, cancelar con devolución y entregar. En modo normal, todo sano en 47 s; checklist, Postman, permisos, contrato OpenAPI e idempotencia dieron lo mismo que en el punto anterior, y el catálogo se vio en 0,2, 1,0 y 2,5 s. Docker Compose 2.19 rechaza el archivo y 2.21 lo acepta.
+
+### 4.5 Prueba final desde cero (09/12/2026)
+
+Con el último código de `dev` (`5b24128`, que suma las correcciones de Pedidos y de la tienda del 08/12), en un proyecto de Docker aparte. No apareció ningún hallazgo nuevo.
+
+- **Tests:** 807 de 807 (`dotnet test`, 50 s).
+- **Arranque:** todo sano en 45 s, con 24 productos, 126 categorías y ningún pedido.
+- **Comprobaciones por script:** checklist 36 de 36, colección de Postman 37 de 37, permisos 11 de 11, y contrato OpenAPI e idempotencia OK. Catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,5 s en 4G lento.
+- **Correcciones de Pedidos y de la tienda, en Edge (12 de 12):**
+  - Con 3 unidades en el carrito y el stock bajado a 1, al entrar al checkout la web avisa "Queda 1 unidad de …: ajustamos la cantidad" y el resumen pasa a 1 producto. La compra se confirmó por esa unidad.
+  - La entrega se ve "Envío a domicilio: dirección", sin espacio antes de los dos puntos, en el resumen y en el seguimiento.
+  - El buscador busca lo último que se escribió aunque el catálogo esté cargando, y escribir y tocar **Carrito** enseguida sigue llevando al carrito.
+  - Con un solo pedido, el panel dice "1 pedido".
+- **Modo de respaldo:** con un RabbitMQ que no arranca, `docker compose up -d payments web` levantó la API y la web, y se pudo comprar, rechazar un pago, cancelar con devolución y entregar. Al volver al modo normal, checklist 36 de 36.
+- **Colección de Postman:** la primera corrida dio 34 de 37, sin error de la API. La colección tomaba el primer producto del catálogo, y ese había quedado sin stock por la compra de prueba en Edge. Se corrigió: ahora toma el primero con stock y con un precio que el cobro simulado acepta, así que también anda sobre una base ya usada.
 
 ## 5. Nota para demos
 

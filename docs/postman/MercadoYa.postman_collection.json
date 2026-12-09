@@ -96,7 +96,10 @@
                   "const r = pm.response.json();",
                   "pm.test(\"Trae productos\", () => pm.expect(r.items.length).to.be.above(0));",
                   "pm.test(\"Tiene X-Cache\", () => pm.expect([\"HIT\", \"MISS\"]).to.include(pm.response.headers.get(\"X-Cache\")));",
-                  "pm.collectionVariables.set(\"productId\", r.items[0].id);"
+                  "// Para las compras hace falta un producto con stock y con un precio que el cobro simulado acepte (no termina en 999 centavos).",
+                  "const p = r.items.find((x) => x.stock > 0 && x.priceCents % 1000 !== 999);",
+                  "pm.test(\"Hay un producto para comprar\", () => pm.expect(p).to.be.an(\"object\"));",
+                  "pm.collectionVariables.set(\"productId\", (p || r.items[0]).id);"
                 ]
               }
             }
