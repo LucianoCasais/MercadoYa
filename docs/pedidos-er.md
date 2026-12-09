@@ -12,6 +12,7 @@ erDiagram
     Order {
         uuid Id PK
         varchar UserId "sub de Keycloak"
+        varchar BuyerName "nombre del comprador"
         varchar Status "Pendiente, Confirmado, Rechazado, Entregado, Cancelado"
         varchar Reason "solo si Rechazado"
         bigint TotalCents "mayor que 0"
@@ -20,6 +21,9 @@ erDiagram
         varchar ContactPhone
         varchar ContactEmail
         varchar IdempotencyKey "unico por usuario"
+        timestamptz CreatedAt "alta"
+        timestamptz UpdatedAt "ultimo cambio de estado"
+        timestamptz PublishedAt "ultima publicacion en la cola"
     }
     OrderItem {
         uuid OrderId PK
@@ -31,10 +35,14 @@ erDiagram
     OrderStatusHistory {
         bigint Id PK
         uuid OrderId FK
-        varchar FromStatus
+        varchar FromStatus "nulo solo en el alta"
         varchar ToStatus
+        varchar Reason "solo si ToStatus es Rechazado"
         varchar ActorType "Cliente, Admin o Sistema"
+        varchar ActorName "nombre del token o del componente"
+        varchar ActorId "sub de Keycloak; nulo si es el sistema"
         varchar Note "motivo de la cancelacion"
+        timestamptz CreatedAt
     }
 ```
 
@@ -101,7 +109,61 @@ Cada índice existe porque lo usa una consulta real (cada índice extra encarece
 Con la base levantada (en PowerShell, la consulta entra por stdin):
 
 ```powershell
-"EXPLAIN SELECT * FROM pedidos.\"Order\" ORDER BY \"CreatedAt\" DESC, \"Id\" LIMIT 20;" | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+'EXPLAIN SELECT * FROM pedidos."Order" ORDER BY "CreatedAt" DESC, "Id" LIMIT 20;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
 ```
 
 Con pocos pedidos PostgreSQL prefiere recorrer la tabla entera porque es más barata que el índice; el índice rinde cuando la tabla crece. Para ver que el plan *puede* usarlo se puede anteponer `SET enable_seqscan = off;` en la misma sesión. Los tiempos medidos se registran en [`verificacion.md`](./verificacion.md) cuando se corren.
+
+## 4. Diccionario de datos
+
+Tipos y reglas tal como están en la base (`02-mercadoya-schema.sql`). La API valida lo mismo antes de guardar y responde 400 con un mensaje por campo; la base es la última barrera. Los largos se cuentan en caracteres, como PostgreSQL. PK = clave primaria, FK = clave foránea, UQ = valor único.
+
+### `pedidos.Order`
+
+Pedido de un cliente, con su entrega y su estado.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | uuid | No | PK; lo genera la API al crear el pedido | Identificador; es también el `orderId` del mensaje y del cobro |
+| `UserId` | varchar(64) | No | UQ junto con `IdempotencyKey` | Usuario de Keycloak que compra (claim `sub`) |
+| `BuyerName` | varchar(150) | No | Por defecto vacío | Nombre del comprador, copiado del token al comprar |
+| `Status` | varchar(12) | No | Pendiente, Confirmado, Rechazado, Entregado o Cancelado | Estado actual |
+| `Reason` | varchar(20) | Sí | SinStock, StockNoDisponible, PagoFallido, PagoNoDisponible, BrokerNoDisponible o Vencido; si y solo si `Status` = Rechazado | Motivo del rechazo |
+| `TotalCents` | bigint | No | > 0 | Total en centavos: suma de precio × cantidad de las líneas (lo calcula la API) |
+| `DeliveryMethod` | varchar(10) | No | Retiro o Envio | Forma de entrega |
+| `DeliveryAddress` | varchar(200) | Sí | Al menos 5 caracteres; si y solo si `DeliveryMethod` = Envio | Dirección de entrega |
+| `ContactPhone` | varchar(30) | No | Dígitos, espacios, guiones, paréntesis y un + inicial; de 8 a 15 dígitos | Teléfono de contacto |
+| `ContactEmail` | varchar(150) | No | Forma `algo@dominio.ext` | Email de contacto |
+| `IdempotencyKey` | varchar(100) | No | UQ junto con `UserId` | Clave del header `Idempotency-Key`: evita pedidos duplicados por doble clic |
+| `CreatedAt` | timestamptz | No | Por defecto `now()` | Alta del pedido |
+| `UpdatedAt` | timestamptz | No | Por defecto `now()` | Último cambio de estado |
+| `PublishedAt` | timestamptz | No | Por defecto `now()` | Última vez que se publicó en la cola (alta o republicación del barredor) |
+
+### `pedidos.OrderItem`
+
+Líneas del pedido, con nombre y precio congelados al comprar.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `OrderId` | uuid | No | PK (con `ProductId`); FK → `Order.Id`, borrado en cascada | Pedido |
+| `ProductId` | integer | No | PK (con `OrderId`); referencia a `Product.Id`, sin FK entre módulos | Producto |
+| `ProductName` | varchar(150) | No | — | Nombre del producto al comprar |
+| `UnitPriceCents` | bigint | No | > 0 | Precio unitario al comprar, en centavos |
+| `Quantity` | integer | No | De 1 a 99 | Unidades |
+
+### `pedidos.OrderStatusHistory`
+
+Una fila por cada cambio de estado del pedido, el alta incluida: qué cambió, quién y cuándo.
+
+| Columna | Tipo | Nulo | Reglas en la base | Qué guarda |
+|---|---|---|---|---|
+| `Id` | bigint | No | PK, la genera la base (identidad) | Identificador; da el orden de escritura |
+| `OrderId` | uuid | No | FK → `Order.Id`, borrado en cascada | Pedido |
+| `FromStatus` | varchar(12) | Sí | Valores de `Order.Status`; nulo solo en el alta | Estado anterior |
+| `ToStatus` | varchar(12) | No | Valores de `Order.Status` | Estado nuevo |
+| `Reason` | varchar(20) | Sí | Valores de `Order.Reason`; si y solo si `ToStatus` = Rechazado | Motivo del rechazo |
+| `ActorType` | varchar(10) | No | Cliente, Admin o Sistema | Quién hizo el cambio |
+| `ActorName` | varchar(150) | No | — | Nombre (del token o del componente) |
+| `ActorId` | varchar(100) | Sí | Nulo si y solo si `ActorType` = Sistema | Usuario de Keycloak de la persona |
+| `Note` | varchar(200) | Sí | 3 a 200 caracteres; obligatoria si `ToStatus` = Cancelado | Motivo que escribe el admin |
+| `CreatedAt` | timestamptz | No | Por defecto `now()` | Cuándo |

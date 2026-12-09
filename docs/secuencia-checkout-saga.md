@@ -43,7 +43,7 @@ El diagrama resume los pasos, qué falla en cada uno y qué se compensa. Los dia
 
 ## 4. Diagrama de secuencia completo
 
-Incluye el camino feliz y las compensaciones posibles dentro del worker (sin stock, `api` de stock no disponible, pago rechazado y `payments` no disponible).
+Incluye el camino feliz y las compensaciones posibles dentro del worker (sin stock, `api` de stock no disponible, pago rechazado y `payments` no disponible). Al rechazar, el worker deja primero el pedido Rechazado y después compensa; el vencimiento a los 15 minutos tiene su propio flujo (5.1).
 
 ```mermaid
 sequenceDiagram
@@ -78,9 +78,9 @@ sequenceDiagram
         Note over W,PAY: No se cobra y no hay nada que compensar
     else api de stock no disponible (timeout o caida)
         W--xSTK: timeout y reintentos agotados
-        Note over W,STK: Se intenta liberar por si la reserva se aplico (idempotente). Si tambien falla, aplica 6.3
-        W->>STK: POST liberar reserva (orderId)
         W->>DB: pedido Rechazado (StockNoDisponible)
+        Note over W,STK: COMPENSACION - se intenta liberar por si la reserva se aplico (idempotente). Si falla, el mensaje vuelve a la cola (6.3)
+        W->>STK: POST liberar reserva (orderId)
         W->>MQ: ack
     else Stock reservado
         STK-->>W: 200 OK
@@ -93,18 +93,25 @@ sequenceDiagram
             W->>MQ: ack
         else Pago rechazado
             PAY-->>W: Rechazado (motivo)
-            Note over W,STK: COMPENSACION - liberar stock
+            W->>DB: pedido Rechazado (PagoFallido)
+            Note over W,STK: COMPENSACION - liberar stock (no hubo cobro)
             W->>STK: POST liberar reserva (orderId)
             STK-->>W: 200 OK
-            W->>DB: pedido Rechazado (PagoFallido)
             W->>MQ: ack
         else Payments caido o lento
             W--xPAY: timeout y reintentos agotados o circuit breaker abierto
-            Note over W,STK: COMPENSACION - liberar stock
+            W->>DB: pedido Rechazado (PagoNoDisponible)
+            Note over W,PAY: COMPENSACION - primero el stock y despues la devolucion, por si el cobro se aplico aunque la respuesta no llego
             W->>STK: POST liberar reserva (orderId)
             STK-->>W: 200 OK
-            W->>DB: pedido Rechazado (PagoNoDisponible)
-            W->>MQ: ack
+            W->>PAY: RefundOrder (orderId, amountCents)
+            alt Payments responde
+                PAY-->>W: Reembolsado, o nada cobrado
+                W->>MQ: ack
+            else Payments sigue sin responder
+                W--xPAY: sin respuesta
+                W->>MQ: reject con requeue (pausa de 10 s). En la reentrega se repite la compensacion; si se agotan las 6 entregas, orders.dead
+            end
         end
     end
 
@@ -151,9 +158,11 @@ Un pedido solo debería estar Pendiente unos segundos. Si no se resuelve, hay do
 
 **Por qué no un Outbox.** El patrón *Outbox* (guardar el mensaje en la misma transacción que el pedido y publicarlo después) da la misma garantía, pero agrega una tabla, un publicador y su propio reintento. El barredor logra el mismo resultado (el pedido nunca queda sin procesar) con una columna y un servicio chico, y reutiliza la idempotencia que la SAGA ya tiene. El costo es una demora de hasta unos 3 minutos en ese caso raro, que se acepta.
 
-**Por qué vence a los 15 minutos.** Un pedido que no se pudo procesar en ese tiempo ya no es útil para el cliente, y mientras tanto retiene la clave de idempotencia y, si llegó a reservar, también el stock. Al vencer se libera todo.
+**Por qué vence a los 15 minutos.** Un pedido que no se pudo procesar en ese tiempo ya no es útil para el cliente, y mientras tanto retiene la clave de idempotencia y, si llegó a reservar, también el stock. Al vencer se devuelve el cobro (si lo hubo) y se libera el stock. La clave de idempotencia queda con ese pedido: repetir el `POST` con la misma clave devuelve el pedido Rechazado, no uno nuevo (la web usa una clave nueva en cada compra, así que el cliente puede volver a comprar).
 
 **Qué pasa si vence mientras un worker lo está procesando.** El estado cambia con un `UPDATE ... WHERE Status = 'Pendiente'`, así que gana uno solo. Si gana el vencimiento, el worker que perdió libera el stock que haya reservado (si no, la reserva quedaría colgada de un pedido rechazado) y, si ya había cobrado, **devuelve ese cobro**. Si el cobro todavía no se había hecho, `payments` lo rechaza porque ya dejó el pedido `Anulado` o `Reembolsado` ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)). Si gana la confirmación, el vencimiento no hace nada.
+
+**En modo `Sync` (sin worker) no hay barredor ni vencimiento.** Con `CHECKOUT_MODE=Sync` la `api` hace todo en la misma request y no hay mensaje ni SAGA: si el proceso muere a mitad de una compra, el pedido queda Pendiente y nadie lo republica ni lo vence. Es un costo aceptado del modo de respaldo, pensado para demostrar y depurar.
 
 **Si falla la compensación del vencimiento** (por ejemplo `payments` no responde), el mensaje vuelve a la cola: en la reentrega la SAGA ve el pedido `Rechazado (Vencido)` y repite la devolución y la liberación, que son idempotentes. Si se agotan las entregas, el mensaje queda en `orders.dead` a la vista.
 
@@ -185,7 +194,7 @@ El rechazo de un pedido solo deshace algo si ocurrió después de reservar el st
 | `PagoNoDisponible` | Se libera el stock y se pide la devolución, por si el cobro se aplicó aunque la respuesta no llegó | Primero el stock (no depende de Pagos, así no queda retenido mientras Pagos está caído) y después la devolución |
 | `Vencido` | Se devuelve el cobro y se libera el stock | Primero la plata, como en la cancelación del admin |
 
-Además, si un worker cobra un pedido que otro ya había rechazado (carrera con el vencimiento), este worker libera su reserva y devuelve su cobro. Que no haya nada cobrado (`NothingCharged`) cuenta como hecho. Si `payments` no responde, el mensaje vuelve a la cola y en la reentrega se repiten los pasos (todos idempotentes). Si Pagos sigue caído durante las 5 entregas (unos 50 s con la pausa de 10 s), el mensaje termina en `orders.dead` a la vista: el pedido figura Rechazado y queda por confirmar a mano que no hay un cobro sin devolver.
+Además, si un worker cobra un pedido que otro ya había rechazado (carrera con el vencimiento), este worker libera su reserva y devuelve su cobro. Que no haya nada cobrado (`NothingCharged`) cuenta como hecho. Si `payments` no responde, el mensaje vuelve a la cola y en la reentrega se repiten los pasos (todos idempotentes). Si Pagos sigue caído durante las 6 entregas (la primera y 5 reentregas, unos 50 s con la pausa de 10 s), el mensaje termina en `orders.dead` a la vista: el pedido figura Rechazado y queda por confirmar que no hay un cobro sin devolver. Se resuelve volviendo a publicar el mensaje ([pruebas-de-fallo.md](pruebas-de-fallo.md#4-cómo-leer-ordersdead)).
 
 ## 6. Fallos de infraestructura
 
@@ -238,7 +247,7 @@ Si el mismo mensaje llegara de nuevo con el pedido ya Confirmado, el worker lo r
 
 ### 6.3 Falla de la propia compensación
 
-Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y **después** compensa (libera el stock y, según el motivo, devuelve el cobro: sección 5.3). Si la compensación falla (por ejemplo, `api` no disponible momentáneamente), el worker **no confirma** el mensaje y lo devuelve a la cola. En la reentrega ve el pedido ya Rechazado y repite la compensación; como es idempotente, repetirla es seguro. Este orden evita que, si el worker cae entre ambos pasos, un pedido ya compensado se vuelva a reservar o cobrar. Tras `x-delivery-limit` (5) entregas fallidas el mensaje va al DLX y a la cola `orders.dead` para intervención manual: el pedido figura Rechazado y lo único pendiente es devolver el stock (la cola muerta lo deja a la vista). Un mensaje ilegible o de un pedido inexistente va directo a `orders.dead`, sin reintentos.
+Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y **después** compensa (libera el stock y, según el motivo, devuelve el cobro: sección 5.3). Si la compensación falla (por ejemplo, `api` no disponible momentáneamente), el worker **no confirma** el mensaje y lo devuelve a la cola. En la reentrega ve el pedido ya Rechazado y repite la compensación; como es idempotente, repetirla es seguro. Este orden evita que, si el worker cae entre ambos pasos, un pedido ya compensado se vuelva a reservar o cobrar. Tras agotar las entregas (`x-delivery-limit` 5: la primera y 5 reentregas, 6 en total) el mensaje va al DLX y a la cola `orders.dead` para intervención manual: el pedido figura Rechazado, pero puede quedar stock reservado y, si el cobro se aplicó, el cobro sin devolver (la cola muerta lo deja a la vista). Se resuelve volviendo a publicar el mensaje: el worker repite la compensación completa ([pruebas-de-fallo.md](pruebas-de-fallo.md#4-cómo-leer-ordersdead)). Liberar solo la reserva a mano no alcanza, porque no devuelve el cobro. Un mensaje ilegible o de un pedido inexistente va directo a `orders.dead`, sin reintentos.
 
 ## 7. Tabla resumen de escenarios
 
@@ -259,7 +268,7 @@ Al rechazar un pedido, el worker **primero** lo deja Rechazado (con su motivo) y
 | Un worker cobra un pedido que otro ya rechazó (carrera con el vencimiento) | El `UPDATE` a Confirmado no aplica | Liberar la reserva y devolver el cobro | **Rechazado** (Vencido), sin plata cobrada |
 | Dos admins cambian el mismo pedido a la vez | La fila del pedido está bloqueada: el segundo espera | El segundo ve el estado nuevo y recibe 409; el cobro se devuelve una sola vez | **Cancelado** o **Entregado** (el que llegó primero) |
 | Dos compras del último stock | Reserva atómica: una gana | Ninguna para la ganadora | Una **Confirmado**, la otra **Rechazado** (SinStock) |
-| Falla la compensación | Reintentos y, luego, DLX | — | **Rechazado**; el stock queda por devolver a mano (el mensaje en `orders.dead` lo deja a la vista) |
+| Falla la compensación | Reintentos y, luego, DLX | Volver a publicar el mensaje desde `orders.dead`: repite la devolución del cobro y la liberación del stock | **Rechazado**; mientras tanto puede quedar stock reservado y un cobro sin devolver (el mensaje en `orders.dead` lo deja a la vista) |
 
 ## 8. Resiliencia aplicada a las llamadas del worker
 
@@ -292,8 +301,8 @@ Los cambios de estado del pedido son condicionales (`UPDATE ... WHERE Status = '
 |---|---|---|
 | Ventana entre commit y publicación | Si la `api` cae justo después de guardar el pedido y antes de publicar, el pedido queda sin mensaje hasta que el barredor lo republica (hasta ~3 min; ver 5.1). No es un Outbox: no hay garantía instantánea | Patrón **Outbox** si hiciera falta publicar al instante |
 | Devolución del cobro | La cancelación del admin y el vencimiento llaman a `RefundOrder` ([grpc-pagos.md](grpc-pagos.md#32-devolución-refundorder)). Si `payments` no responde, el pedido no se cancela (503, el administrador reintenta) o el mensaje vuelve a la cola (vencimiento) | — |
-| Reserva `Reservada` en un pedido Confirmado | Si Inventario falla al confirmar la reserva y se agotan las 5 entregas, el pedido queda Confirmado con la reserva `Reservada` en lugar de `Confirmada`. El stock está bien descontado y la cancelación del admin devuelve ambas; solo la marca no coincide | Revisar `orders.dead`: el mensaje queda a la vista |
-| Cobro cuyo resultado se perdió | Si el cobro se aprobó pero `payments` no llegó a responder (timeout), el pedido se rechaza como `PagoNoDisponible` y se pide la devolución (5.3). Si Pagos sigue caído tras las 5 entregas, el mensaje va a `orders.dead` y hay que confirmar a mano que no quedó un cobro sin devolver | Reintentar la devolución con una espera más larga que la de la cola |
+| Reserva `Reservada` en un pedido Confirmado | Si Inventario falla al confirmar la reserva y se agotan las 6 entregas, el pedido queda Confirmado con la reserva `Reservada` en lugar de `Confirmada`. El stock está bien descontado y la cancelación del admin devuelve ambas; solo la marca no coincide | Revisar `orders.dead`: el mensaje queda a la vista |
+| Cobro cuyo resultado se perdió | Si el cobro se aprobó pero `payments` no llegó a responder (timeout), el pedido se rechaza como `PagoNoDisponible` y se pide la devolución (5.3). Si Pagos sigue caído tras las 6 entregas, el mensaje va a `orders.dead` y hay que confirmar a mano que no quedó un cobro sin devolver | Reintentar la devolución con una espera más larga que la de la cola |
 | Transacción abierta durante la cancelación | El bloqueo del pedido mantiene una transacción abierta mientras se llama a Pagos e Inventario (hasta unos 20 s) | Aceptado para una acción manual de admin; si se volviera frecuente, pasar a un estado intermedio `Cancelando` |
 | Orquestador único lógico | Todo el conocimiento del flujo está en el worker | Aceptable por la simplicidad; es la contracara de elegir orquestación |
 

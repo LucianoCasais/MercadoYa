@@ -189,9 +189,12 @@ export class CheckoutPage {
     const ids = this.cart.lines().map((l) => l.productId);
     if (!ids.length) { this.sending.set(false); return; }
     forkJoin(ids.map((id) => this.products.get(id).pipe(catchError(() => of(null))))).subscribe((found) => {
-      const changed = this.cart.refreshPrices(found.filter((p): p is Product => p !== null));
-      if (changed || afterConflict)
-        this.error.set('Los precios cambiaron desde que armaste el pedido. Revisá el total actualizado y confirmá de nuevo.');
+      const { priceChanged, adjusted } = this.cart.refreshPrices(found.filter((p): p is Product => p !== null));
+      const notices = adjusted.map((a) =>
+        a.quantity === 1 ? `Queda 1 unidad de "${a.name}": ajustamos la cantidad.` : `Quedan ${a.quantity} unidades de "${a.name}": ajustamos la cantidad.`,
+      );
+      if (priceChanged || afterConflict) notices.push('Los precios cambiaron desde que armaste el pedido. Revisá el total actualizado.');
+      if (notices.length) this.error.set(`${notices.join(' ')} Confirmá de nuevo.`);
       this.sending.set(false);
     });
   }

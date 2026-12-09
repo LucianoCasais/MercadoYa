@@ -77,17 +77,19 @@ Al hacer clic en el nombre de un producto se abre su detalle: precio, descripci�
 
 ### 3.4 Comprar: el checkout en 5 pasos
 
-La barra de avance muestra: **Revisar carrito → Datos del comprador y de entrega → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
+La barra de avance muestra: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento** (el paso 2, además del nombre, pide los datos de entrega). El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
 
 | Paso | Qué hacer |
 |---|---|
 | 1. Revisar carrito | Es la pantalla del carrito (3.3): comprobar productos, cantidades y total, y apretar **Continuar** |
 | 2. Datos del comprador y de entrega | Se muestran tu nombre y usuario. Hay que completar: **forma de entrega** (*Retiro en el local* o *Envío a domicilio*), la **dirección de entrega** (solo si elegís envío: de 5 a 200 caracteres), un **teléfono de contacto** (de 8 a 15 dígitos; se admiten espacios, guiones, paréntesis y un + inicial) y un **email de contacto** (se propone el de tu cuenta, pero lo podés cambiar). Los campos con error se marcan en rojo con el motivo y **Siguiente** no avanza hasta corregirlos. Si el pedido es rechazado y volvés al carrito para reintentarlo, los datos que cargaste siguen ahí, incluso si cambiás de productos; se pierden si vaciás el carrito o recargás la página |
 | 3. Pago | "Pago simulado. No se cobra dinero real ni se piden datos de tarjeta." |
-| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra**. Si algún precio cambió desde que armaste el carrito, no se cobra nada: el resumen se actualiza con el total nuevo, se te avisa y confirmás de nuevo |
+| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra**. Si algún precio cambió desde que armaste el carrito, no se cobra nada: el resumen se actualiza con el total nuevo, se te avisa y confirmás de nuevo. Si quedó menos stock del que tenías en el carrito, la cantidad se ajusta y también se te avisa ("Queda 1 unidad de …: ajustamos la cantidad") |
 | 5. Seguimiento | Se abre solo con el estado del pedido (ver 3.5) |
 
 Se puede ir hacia atrás en cualquier paso con **Atrás** (desde el paso 2 vuelve al carrito). Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
+
+![Datos del comprador y de entrega (paso 2)](img/manual/04a-checkout-datos.png)
 
 ![Confirmar la compra](img/manual/04-checkout.png)
 
@@ -122,6 +124,7 @@ La pantalla también muestra el detalle (productos, precios, cantidades y total)
 | "El servicio de pagos no está disponible en este momento." | El servicio de pagos no responde | Probar de nuevo en unos minutos |
 | "No pudimos verificar el stock. Probá de nuevo en unos minutos." | El servicio de stock no respondió | Probar de nuevo en unos minutos |
 | "No pudimos procesar el pedido en este momento. Probá de nuevo." | El sistema de mensajería no estaba disponible al crear el pedido | Probar de nuevo |
+| "El pedido tardó demasiado en procesarse y venció. Si se había cobrado, el cobro se devolvió. Probá de nuevo." | Pasaron más de 15 minutos sin que el sistema lo resolviera (por ejemplo, estuvo detenido); al vencer se devuelve el cobro y el stock | Comprar de nuevo: es una compra nueva |
 
 ![Pedido rechazado](img/manual/06-pedido-rechazado.png)
 

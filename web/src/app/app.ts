@@ -37,7 +37,10 @@ export class App {
     this.typedOn = this.nav.url();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      if (this.nav.url() === this.typedOn) this.search();   // sin esto, tocar "Carrito" justo despues de escribir volvia al catalogo
+      // Si el usuario se fue a otra pantalla (por ejemplo el Carrito) la busqueda se descarta, salvo que la pantalla nueva sea el catalogo:
+      // ahi lo ultimo que escribio tiene que buscarse (si no, la caja dice "arroz" y los resultados son de "arr").
+      const url = this.nav.url();
+      if (url === this.typedOn || url === '/tienda') this.search();
     }, 300);
   }
 

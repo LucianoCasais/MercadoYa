@@ -16,6 +16,12 @@ export const MAX_PER_LINE = 99;
 
 const limitOf = (l: CartLine) => Math.min(l.stock, MAX_PER_LINE);
 
+/** Resultado de actualizar el carrito con el catalogo: si cambio algun precio y que lineas quedaron con otra cantidad (name y cantidad nueva). */
+export interface RefreshResult {
+  priceChanged: boolean;
+  adjusted: { name: string; quantity: number }[];
+}
+
 /**
  * Carrito con signals, guardado en localStorage **por usuario**:
  * - sin sesion: clave anonima;
@@ -55,20 +61,26 @@ export class CartService {
 
   /**
    * Actualiza precio, nombre y stock de las lineas con lo que hoy tiene el catalogo (el carrito guarda el precio de cuando se agrego el
-   * producto y puede haber cambiado). Si el stock bajo por debajo de la cantidad, la cantidad se ajusta. Devuelve true si algun precio cambio.
+   * producto y puede haber cambiado). Si el stock bajo por debajo de la cantidad, la cantidad se ajusta.
+   * Devuelve si algun precio cambio y que lineas cambiaron de cantidad, para avisarle al cliente: no se cambia nada sin que lo sepa.
    */
-  refreshPrices(current: { id: number; name: string; priceCents: number; stock: number }[]): boolean {
-    let changed = false;
+  refreshPrices(current: { id: number; name: string; priceCents: number; stock: number }[]): RefreshResult {
+    let priceChanged = false;
+    const adjusted: { name: string; quantity: number }[] = [];
     this.update((lines) =>
       lines.map((l) => {
         const p = current.find((c) => c.id === l.productId);
         if (!p) return l;
-        if (p.priceCents !== l.priceCents) changed = true;
+        if (p.priceCents !== l.priceCents) priceChanged = true;
         const next = { ...l, name: p.name, priceCents: p.priceCents, stock: p.stock };
-        return { ...next, quantity: Math.max(1, Math.min(l.quantity, limitOf(next))) };
+        // Sin stock no se ajusta (quedaria en 0): la linea sigue igual y la compra se rechaza con su aviso de falta de stock.
+        const limit = limitOf(next);
+        const quantity = limit < 1 ? l.quantity : Math.min(l.quantity, limit);
+        if (quantity !== l.quantity) adjusted.push({ name: p.name, quantity });
+        return { ...next, quantity };
       }),
     );
-    return changed;
+    return { priceChanged, adjusted };
   }
 
   increase(productId: number): boolean {

@@ -81,11 +81,11 @@ Al terminar de procesarlo, la SAGA devuelve una de tres decisiones y el worker r
 | **Requeue** | Falla transitoria: la base no responde, la liberación de stock no pudo hacerse | Pausa de **10 s** y `basic.reject` con `requeue: true`. La pausa corre **aparte** del procesamiento: el worker sigue con el mensaje siguiente mientras tanto | Vuelve a la cola; cuenta como entrega fallida |
 | **DeadLetter** | El mensaje nunca va a poder procesarse: JSON roto, sin `orderId` o pedido inexistente | `basic.reject` con `requeue: false` | Va directo a `orders.dead` por el DLX, sin reintentos |
 
-**Reintentos acotados.** Cada devolución a la cola cuenta una entrega. Al llegar a `x-delivery-limit: 5`, RabbitMQ manda el mensaje solo a `orders.dlx` y de ahí a `orders.dead`. Con la pausa de 10 s son unos **50 s** de margen, más que los 30 s que el circuit breaker del stock queda abierto: una caída corta no manda pedidos a la cola de muertos.
+**Reintentos acotados.** Cada devolución a la cola cuenta una reentrega. Con `x-delivery-limit: 5` el mensaje se entrega 6 veces como máximo (la primera y 5 reentregas); después RabbitMQ lo manda solo a `orders.dlx` y de ahí a `orders.dead`. Con la pausa de 10 s entre una y otra son unos **50 s** de margen, más que los 30 s que el circuit breaker del stock queda abierto: una caída corta no manda pedidos a la cola de muertos.
 
 **La pausa no frena a los demás pedidos.** El `ack` o el `reject` de un mensaje en pausa ocupa uno de los 10 lugares del prefetch, pero no el hilo del worker: los pedidos que llegan detrás se procesan normalmente. Como el cliente de RabbitMQ no admite enviar `ack`/`reject` por el mismo canal desde dos tareas a la vez, todas las respuestas pasan por un semáforo. Está comprobado en `Un_mensaje_que_espera_para_volver_a_la_cola_no_frena_a_los_demas_pedidos` (pausa de 20 s, el segundo pedido se confirma en menos de 10 s). Límite que sigue vigente: si hay más de 10 mensajes en pausa en una misma réplica, los nuevos esperan a que alguno se libere.
 
-**Por qué `reject` y no `nack`.** Desde RabbitMQ 4.3, un `basic.nack` con requeue **no suma** al límite de entregas, así que el mensaje se reintentaría para siempre. `basic.reject` sí cuenta como intento fallido. Está comprobado en `Si_la_compensacion_nunca_funciona_...`, que verifica que el mensaje termina en `orders.dead` tras 5 entregas.
+**Por qué `reject` y no `nack`.** Desde RabbitMQ 4.3, un `basic.nack` con requeue **no suma** al límite de entregas, así que el mensaje se reintentaría para siempre. `basic.reject` sí cuenta como intento fallido. Está comprobado en `Si_la_compensacion_nunca_funciona_...`, que verifica que el mensaje termina en `orders.dead` tras las 6 entregas.
 
 ## 7. Garantías de entrega
 
@@ -97,7 +97,7 @@ El sistema ofrece **entrega al menos una vez** (*at-least-once*): un mensaje pue
 | Se pierde porque el broker se reinicia | Cola y mensajes durables, en disco (volumen `rabbitdata`) |
 | Se pierde porque el worker cae procesándolo | Ack manual: sin ack, vuelve a la cola |
 | Se procesa dos veces (reentrega, dos réplicas a la vez) | **Idempotencia:** cambio de estado condicional (`WHERE Status = 'Pendiente'`), reserva única por pedido y cobro único por pedido. Repetir el mensaje no repite sus efectos |
-| Un mensaje defectuoso bloquea la cola | Reintentos limitados (5) y después `orders.dead` |
+| Un mensaje defectuoso bloquea la cola | Reintentos limitados (5 reentregas) y después `orders.dead` |
 
 Es la combinación habitual: *at-least-once* en el transporte más consumidores idempotentes dan un resultado equivalente a "exactamente una vez".
 
@@ -108,8 +108,8 @@ Debería estar **siempre en 0**. Un mensaje allí es un caso que la SAGA no pudo
 | Causa | Estado del pedido | Qué hacer |
 |---|---|---|
 | JSON ilegible o pedido inexistente | — | Revisar el contenido y descartarlo |
-| Compensación que no funcionó (no se pudo liberar el stock) | Rechazado, con stock aún reservado | Liberar el stock (operación idempotente) y descartar el mensaje |
-| Base no disponible durante las 5 entregas | Pendiente | Resolver la causa y volver a publicar el mensaje |
+| Compensación que no funcionó (no se pudo liberar el stock o devolver el cobro) | Rechazado, con el stock aún reservado y, si el cobro se aplicó, sin devolver | Volver a publicar el mensaje: el worker ve el pedido Rechazado y repite la compensación completa (devuelve el cobro y el stock). Liberar solo la reserva a mano no alcanza: no devuelve el cobro. Después, descartar el mensaje original |
+| Base no disponible durante las 6 entregas | Pendiente | Resolver la causa y volver a publicar el mensaje |
 
 Para inspeccionarla: consola de RabbitMQ (`http://localhost:15672`, usuario `mercadoya`; contraseña de desarrollo en el compose) → **Queues** → `orders.dead` → **Get messages**. Para volver a publicar un mensaje: **Exchanges** → `orders` → **Publish message**, con routing key `order.requested` y el JSON original. Es seguro repetirlo por la idempotencia. El procedimiento completo con ejemplos está en [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#4-cómo-leer-ordersdead).
 
@@ -139,7 +139,7 @@ Seis tests de integración contra un RabbitMQ real (Testcontainers, la misma top
 |---|---|
 | Pedido publicado con el worker apagado | La cola durable lo conserva; se confirma al arrancar el worker |
 | Mensaje ilegible | Va directo a `orders.dead`, sin reintentos |
-| Compensación que nunca funciona | Reintentos hasta el límite de 5 entregas y luego `orders.dead` |
+| Compensación que nunca funciona | Reintentos hasta agotar las 6 entregas (la primera y 5 reentregas) y luego `orders.dead` |
 | Dos workers | Reparto sin duplicados: cada pedido se procesa una sola vez |
 | Worker que se apaga a mitad de un pedido | El mensaje no se pierde y otra réplica lo termina |
 | RabbitMQ caído | El publisher falla enseguida y no queda nada publicado |

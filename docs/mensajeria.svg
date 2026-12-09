@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 640" width="1150" height="640" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Arial, sans-serif">
 <title id="t">MercadoYa: topología de mensajería con RabbitMQ</title>
-<desc id="d">La api publica OrderRequested con publisher confirms en el exchange direct orders con la routing key order.requested. La cola quorum orders tiene x-delivery-limit 5 y dead letter exchange orders.dlx. Dos réplicas del worker consumen con prefetch 1 y ack manual. Los mensajes que no se pueden procesar, o superan 5 entregas, pasan por orders.dlx a la cola orders.dead. El worker responde con ack, con reject y requeue tras 10 segundos, o con reject sin requeue.</desc>
+<desc id="d">La api publica OrderRequested con publisher confirms en el exchange direct orders con la routing key order.requested. La cola quorum orders tiene x-delivery-limit 5 y dead letter exchange orders.dlx. Dos réplicas del worker consumen con prefetch 10 y ack manual. Los mensajes que no se pueden procesar, o agotan las 6 entregas (la primera y 5 reentregas), pasan por orders.dlx a la cola orders.dead. El worker responde con ack, con reject y requeue tras 10 segundos, o con reject sin requeue.</desc>
 <defs>
 <marker id="af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
 <marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b36b00"/></marker>
@@ -32,10 +32,10 @@
 <text x="792" y="39" font-size="12" font-weight="700" fill="#5b5b55">worker · 2 réplicas (consumidores competidores)</text>
 <rect x="795" y="60" width="150" height="56" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
 <text x="870.0" y="83.5" text-anchor="middle" font-size="12" font-weight="700" fill="#1d1d1b">worker 1</text>
-<text x="870.0" y="100.5" text-anchor="middle" font-size="12" fill="#1d1d1b">prefetch 1 · ack manual</text>
+<text x="870.0" y="100.5" text-anchor="middle" font-size="12" fill="#1d1d1b">prefetch 10 · ack manual</text>
 <rect x="795" y="126" width="150" height="56" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
 <text x="870.0" y="149.5" text-anchor="middle" font-size="12" font-weight="700" fill="#1d1d1b">worker 2</text>
-<text x="870.0" y="166.5" text-anchor="middle" font-size="12" fill="#1d1d1b">prefetch 1 · ack manual</text>
+<text x="870.0" y="166.5" text-anchor="middle" font-size="12" fill="#1d1d1b">prefetch 10 · ack manual</text>
 
 <path d="M735,100 H765 V88 H795" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#af)"/>
 <path d="M735,130 H765 V154 H795" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#af)"/>
@@ -56,7 +56,7 @@
 <text x="945.0" y="314.0" text-anchor="middle" font-size="12" fill="#1d1d1b">revisar el mensaje en la consola de RabbitMQ</text>
 <text x="945.0" y="331.0" text-anchor="middle" font-size="12" fill="#1d1d1b">y, si corresponde, republicarlo (es seguro)</text>
 <path d="M647,165 V208 H375 V265" fill="none" stroke="#b36b00" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ad)"/>
-<text x="657" y="196" text-anchor="start" font-size="11" fill="#8a4a00">5 entregas fallidas</text>
+<text x="657" y="196" text-anchor="start" font-size="11" fill="#8a4a00">6 entregas (1.ª y 5 reent.)</text>
 <text x="657" y="210" text-anchor="start" font-size="11" fill="#8a4a00">o reject sin requeue</text>
 <path d="M460,310 H540" fill="none" stroke="#333" stroke-width="1.6" marker-end="url(#af)"/>
 <text x="500" y="300" text-anchor="middle" font-size="11" fill="#333">orders.dead</text>

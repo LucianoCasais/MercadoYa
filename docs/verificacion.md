@@ -15,7 +15,7 @@ El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
 | 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12 y el 08/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (08/12) | **96,6 %** de líneas y 91,4 % de ramas. Contando el código generado: 78,4 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones y revisión final (secciones 4.1 a 4.4) | Ninguno crítico. De los veinte hallazgos hay diecisiete resueltos y tres abiertos, los tres menores y en Pedidos y la tienda (sección 4) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones y revisión final (secciones 4.1 a 4.4) | Ninguno crítico. De los veinte hallazgos hay diecinueve resueltos y uno abierto, menor y en Pedidos (sección 4) |
 
 ### Cobertura por proyecto (08/12/2026, 807 tests)
 
@@ -141,7 +141,7 @@ Lo visual que el script no puede mostrar, comprobado a mano en `http://localhost
 
 ## 4. Hallazgos
 
-Ninguno es crítico. Quedan tres abiertos, los tres menores y en Pedidos y la tienda: la cancelación cuando Inventario falla después de devolver el cobro, y los dos últimos de la tabla, del 08/12. El resto está corregido.
+Ninguno es crítico. Queda abierto uno solo, menor y en Pedidos: la cancelación cuando Inventario falla después de devolver el cobro. El resto está corregido.
 
 | Hallazgo | Gravedad | Estado |
 |---|---|---|
@@ -163,8 +163,8 @@ Ninguno es crítico. Quedan tres abiertos, los tres menores y en Pedidos y la ti
 | La reserva de stock informaba como "ya reservado" cualquier error de la base al guardarla, y no solo la reserva repetida. Con un error de datos, el worker habría cobrado un pedido sin stock descontado. No se vio en ninguna prueba: los datos llegan validados, y un corte de la base ya respondía 503 | Menor | Corregido el 08/12: solo la clave repetida cuenta como ya reservado (`StockService.ReserveAsync`); cualquier otro error hace fallar la reserva. Test sobre PostgreSQL real en `StockServiceTests` |
 | Con una sola unidad, la ficha del producto, el formulario y los avisos del panel decían "1 unidades" | Menor | Corregido el 08/12; comprobado en Edge |
 | Con un RabbitMQ que no arranca, `CHECKOUT_MODE=Sync` no alcanzaba para levantar el sistema: en el compose la API espera a que RabbitMQ esté sano, así que `docker compose up -d` terminaba con `dependency failed to start` y no arrancaban ni la API ni la web. Es justo el caso para el que existe el modo de respaldo | Media | Corregido el 08/12: en el compose, RabbitMQ es una dependencia opcional de la API (`required: false`, Docker Compose 2.20 o posterior). El modo de respaldo se levanta con un solo comando, probado con un RabbitMQ que no arranca ([README](../README.md); [pruebas-de-fallo.md](pruebas-de-fallo.md), 2.16) |
-| Si el stock de un producto baja mientras está en el carrito, al entrar al checkout la cantidad se ajusta a lo que queda sin avisar (por ejemplo, de 3 a 1). El resumen del paso 4 y el cobro son por la cantidad nueva, pero el cliente puede no notar el cambio. Apareció con la actualización de precios del 07/12: antes, ese pedido se rechazaba por falta de stock y la web lo explicaba | Menor | **Abierto** (Pedidos) |
-| Al escribir en el buscador desde otra pantalla (por ejemplo, el carrito), lo que se tipea justo mientras carga el catálogo no se busca: la caja dice "arroz" y los resultados son los de "arr". Depende del momento exacto y se arregla con la siguiente tecla. Apareció con la corrección del buscador del 07/12 | Menor | **Abierto** (Pedidos) |
+| Si el stock de un producto baja mientras está en el carrito, al entrar al checkout la cantidad se ajusta a lo que queda sin avisar (por ejemplo, de 3 a 1). El resumen del paso 4 y el cobro son por la cantidad nueva, pero el cliente puede no notar el cambio. Apareció con la actualización de precios del 07/12: antes, ese pedido se rechazaba por falta de stock y la web lo explicaba | Menor | Corregido el 08/12: al actualizar el carrito, la web avisa qué línea cambió de cantidad ("Queda 1 unidad de …: ajustamos la cantidad") y pide confirmar de nuevo; si el producto se quedó sin stock no se ajusta y la compra se rechaza con su aviso de siempre. Se comprobó compilando la web; no hay tests de la web (limitación conocida) |
+| Al escribir en el buscador desde otra pantalla (por ejemplo, el carrito), lo que se tipea justo mientras carga el catálogo no se busca: la caja dice "arroz" y los resultados son los de "arr". Depende del momento exacto y se arregla con la siguiente tecla. Apareció con la corrección del buscador del 07/12 | Menor | Corregido el 08/12: la búsqueda pendiente solo se descarta si el usuario se fue a una pantalla que no es el catálogo; si la pantalla nueva es el catálogo, se busca lo último que escribió |
 
 ### 4.1 Prueba exploratoria (05/12/2026)
 
@@ -199,7 +199,7 @@ Los otros cuatro hallazgos de la prueba general se corrigieron el mismo 07/12 (e
 - **Sistema creado desde cero,** en un proyecto de Docker aparte: todo sano en 47 s; checklist 36 de 36, colección de Postman 37 de 37 (corrida con un script), permisos 11 de 11, contrato OpenAPI e idempotencia OK, y catálogo visible en 0,2 s sin límite de red, 1,0 s en 4G y 2,6 s en 4G lento.
 - **Modo de respaldo con un RabbitMQ que no arranca:** comprar, rechazar un pago, cancelar con devolución y entregar funcionaron sin RabbitMQ ni worker ([pruebas-de-fallo.md](pruebas-de-fallo.md), 2.16).
 
-De acá salieron los tres últimos hallazgos de la tabla. El primero ya está resuelto.
+De acá salieron los tres últimos hallazgos de la tabla. Los tres están resueltos.
 
 ### 4.4 Revisión final del código y de los documentos (08/12/2026)
 
