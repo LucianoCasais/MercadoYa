@@ -13,7 +13,7 @@
 - Línea continua: llamada funcional (HTTP, gRPC, mensaje o acceso a datos).
 - Línea punteada: interacción de seguridad con Keycloak (validación de JWT y token de servicio).
 - Camino del checkout: `web` → `api` → RabbitMQ → `worker` → (stock en `api`, cobro en `payments`) → estado final en la BD de pedidos.
-- Camino de la cancelación, que solo hace el administrador: `web` → `api` → devolución del cobro en `payments` → liberación del stock en la misma `api` → pedido Cancelado, con quién lo canceló y por qué.
+- Camino de la cancelación, que solo hace el administrador: `web` → `api` → devolución del cobro en `payments` → pedido Cancelado, con quién lo canceló y por qué → liberación del stock en la misma `api`. Si Inventario no responde, el pedido queda Cancelado con el stock pendiente y el `worker` lo libera cuando vuelve.
 
 **Cómo editarlo:** el diagrama es un SVG (`arquitectura-general.svg`) y se puede abrir en cualquier navegador, editor de texto o herramienta vectorial (Inkscape, Figma, draw.io).
 
@@ -42,7 +42,7 @@ El acta no nombra gRPC, RabbitMQ ni la segunda base de datos, y sumarlos ya ampl
 |---|---|---|---|---|
 | **web** | Angular (standalone, signals) servido con nginx | 3000 | Tienda pública (`/tienda`) y panel de administración (`/admin`, carga diferida). Login, guards por rol, polling del estado del pedido y seguimiento por enlace directo (`/tienda/pedido/:id`) | Ambos (A: catálogo y admin de productos; B: carrito, checkout y admin de pedidos) |
 | **api** | .NET 10, REST `/api/v1` | 5001 | Expone el catálogo, el ABM de productos, los pedidos y los endpoints internos de stock. Valida JWT. Publica `OrderRequested`. Cuando el administrador cancela un pedido, devuelve el cobro en `payments` y libera el stock | A (Catálogo e Inventario) y B (Pedidos) |
-| **worker** | .NET 10, `BackgroundService` | — | Consume `OrderRequested` y orquesta la SAGA: reserva stock, cobra y confirma, o compensa (libera el stock y devuelve el cobro). También vuelve a publicar los pedidos que siguen Pendiente a los 2 minutos, y los vence a los 15 | B |
+| **worker** | .NET 10, `BackgroundService` | — | Consume `OrderRequested` y orquesta la SAGA: reserva stock, cobra y confirma, o compensa (libera el stock y devuelve el cobro). También vuelve a publicar los pedidos que siguen Pendiente a los 2 minutos, y los vence a los 15; y libera el stock de las cancelaciones que quedaron pendientes porque Inventario no respondía | B |
 | **payments** | .NET 10, gRPC | 5003 | Cobro y devolución simulados, idempotentes por `orderId`. Base de datos propia | A |
 | **Keycloak** | Keycloak 26 | 8081 | Servidor de identidad (OIDC / OAuth 2.0): login, auto-registro de clientes, roles `admin` y `cliente`, clients de servicio | A |
 | **RabbitMQ** | RabbitMQ 4 | 5672 (AMQP) / 15672 (consola) | Broker: exchange, cola durable `orders`, DLX y cola `.dead` | B |

@@ -71,7 +71,7 @@ service Payments {
 
 ## 5. API REST (`openapi-v1.json`)
 
-- **De dónde sale:** se genera desde la API levantada (`/swagger/v1/swagger.json`) con `python tests/e2e/exportar_openapi.py`. Con `--check` no escribe nada y sale con error si el archivo y la API difieren. Última comprobación: 08/12/2026.
+- **De dónde sale:** se genera desde la API levantada (`/swagger/v1/swagger.json`) con `python tests/e2e/exportar_openapi.py`. Con `--check` no escribe nada y sale con error si el archivo y la API difieren. Última comprobación: 12/12/2026.
 - **Qué controla `SwaggerTests`:**
   - El esquema de seguridad Bearer.
   - El candado y las respuestas 401 y 403, solo en los endpoints protegidos.
