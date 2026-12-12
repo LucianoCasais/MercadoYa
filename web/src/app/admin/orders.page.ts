@@ -210,7 +210,7 @@ export class AdminOrdersPage implements OnInit {
       next: (updated) => {
         this.busyId.set(null);
         this.dismissCancel();
-        this.notice.set({ ok: true, text: `Pedido de ${o.buyerName}: ${to === 'Cancelado' ? 'cancelado, cobro devuelto y stock liberado' : 'marcado como entregado'}.` });
+        this.notice.set({ ok: true, text: `Pedido de ${o.buyerName}: ${to === 'Cancelado' ? 'cancelado y cobro devuelto; el stock vuelve al catálogo' : 'marcado como entregado'}.` });
         if (this.status && this.status !== updated.status) {
           // Con un filtro activo el pedido ya no pertenece a la lista: se vuelve a pedir.
           this.closeDetail();
