@@ -63,7 +63,7 @@ service Payments {
 | `POST /internal/v1/stock/reservations/{orderId}/release?reason=` | Devuelve el stock. `reason`: `Liberacion` (por defecto, compensación de la SAGA) o `Cancelacion` (cancelación del admin) | 200 (también al repetir); 400 motivo desconocido |
 
 - **Acceso:** los tres exigen el token del client `orders-worker`. Sin token responden 401; con el token de un usuario, aunque sea admin, 403.
-- **Cliente:** `HttpStockClient` (módulo Pedidos). En el worker va envuelto en Polly (reintentos, timeout y circuit breaker). En la `api` (cancelación del admin y modo `Sync`) no reintenta, porque se llama a sí misma dentro de la request del usuario. Si Inventario no responde, la compra termina `Rechazado (StockNoDisponible)`; la cancelación da error, el pedido sigue `Confirmado` y el admin la repite.
+- **Cliente:** `HttpStockClient` (módulo Pedidos). En el worker va envuelto en Polly (reintentos, timeout y circuit breaker). En la `api` (cancelación del admin y modo `Sync`) no reintenta, porque se llama a sí misma dentro de la request del usuario. Si Inventario no responde, la compra termina `Rechazado (StockNoDisponible)`; en la cancelación, si Inventario no responde *antes* de devolver el cobro el pedido sigue `Confirmado` y el admin la repite, y si no responde *después* de devolverlo el pedido queda `Cancelado` con el stock pendiente (`StockReleasePending`) y el barredor del worker lo libera cuando Inventario vuelve.
 - **Tests:**
   - `HttpStockClientTests`: lo que manda el cliente y cómo interpreta cada respuesta.
   - `ApiTests`: los endpoints reales con su token, por ejemplo `Confirmar_la_reserva_responde_200_y_repetirla_tambien`.

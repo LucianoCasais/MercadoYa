@@ -22,6 +22,10 @@ public sealed class Order
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// Ultima vez que se publico OrderRequested para este pedido (el alta o una republicacion del barredor del worker).
     public DateTimeOffset PublishedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// El pedido se cancelo y el cobro ya se devolvio, pero Inventario no respondio al liberar el stock: el stock sigue retenido y el
+    /// worker lo libera apenas Inventario vuelva (PendingStockReleaseSweeper), y entonces baja la marca. Solo puede estar en true en un
+    /// pedido Cancelado (CHECK ck_order_stockpending).
+    public bool StockReleasePending { get; set; }
     public List<OrderItem> Items { get; set; } = [];
     /// Historial de estados (una fila por cada cambio, el alta incluida). No se carga con el pedido: solo se agregan filas nuevas.
     public List<OrderStatusChange> History { get; set; } = [];

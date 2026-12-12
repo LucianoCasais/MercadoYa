@@ -25,4 +25,7 @@ builder.Services.AddSingleton(PendingOrderPolicy.From(builder.Configuration));
 builder.Services.AddSingleton<IOrderPublisher, RabbitOrderPublisher>();
 builder.Services.AddHostedService<PendingOrderSweeper>();
 
+// Cancelaciones del admin con el stock sin liberar (Inventario no respondio despues de devolver el cobro): el barredor lo libera cuando vuelve.
+builder.Services.AddHostedService<PendingStockReleaseSweeper>();
+
 builder.Build().Run();

@@ -19,6 +19,20 @@ public class AdminOrderServiceTests
         public bool SaveFails { get; set; }
         /// Simula que la espera del bloqueo pasa de 30 s.
         public bool LockTimesOut { get; set; }
+        /// Simula que la base falla al bajar la marca de stock pendiente.
+        public bool MarkFails { get; set; }
+        /// Cuantas veces se bajo la marca de stock pendiente.
+        public int MarkedReleased { get; private set; }
+
+        public Task<bool> MarkStockReleasedAsync(Guid orderId, CancellationToken ct)
+        {
+            if (MarkFails) throw new InvalidOperationException("BD caida");
+            var order = orders.FirstOrDefault(o => o.Id == orderId);
+            if (order is null || !order.StockReleasePending) return Task.FromResult(false);
+            order.StockReleasePending = false;
+            MarkedReleased++;
+            return Task.FromResult(true);
+        }
         public Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct)
         {
             var q = orders.Where(o => status is null || o.Status == status).OrderByDescending(o => o.CreatedAt).ToList();
@@ -67,20 +81,26 @@ public class AdminOrderServiceTests
                 return Task.CompletedTask;
             }
 
-            public Task CommitAsync(CancellationToken ct) { committed = true; repo.Saves++; return Task.CompletedTask; }
+            /// Como la base: al confirmar se suelta el bloqueo de la fila (no hace falta esperar a liberar el resultado).
+            public Task CommitAsync(CancellationToken ct) { committed = true; repo.Saves++; ReleaseLock(); return Task.CompletedTask; }
 
             public ValueTask DisposeAsync()
             {
-                if (released) return ValueTask.CompletedTask;
-                released = true;
-                if (!committed)
+                if (!released && !committed)
                 {
                     foreach (var f in Fields) f.SetValue(Order, f.GetValue(snapshot));   // rollback del estado, la fecha y la nota
                     Order.History.Clear();
                     Order.History.AddRange(historyBefore);
                 }
-                gate.Release();
+                ReleaseLock();
                 return ValueTask.CompletedTask;
+            }
+
+            private void ReleaseLock()
+            {
+                if (released) return;
+                released = true;
+                gate.Release();
             }
         }
     }
@@ -108,18 +128,19 @@ public class AdminOrderServiceTests
         }
     }
 
-    private sealed class ScriptedRefunds(RefundOutcome outcome = RefundOutcome.Refunded, bool throws = false, Action? onCall = null) : IPaymentRefunds
+    private sealed class ScriptedRefunds(RefundOutcome outcome = RefundOutcome.Refunded, bool throws = false, Action? onCall = null, Task? gate = null) : IPaymentRefunds
     {
         public int Calls { get; private set; }
         public Guid? LastOrderId { get; private set; }
         public long LastAmount { get; private set; }
-        public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
+        public async Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
         {
             Calls++; LastOrderId = orderId; LastAmount = amountCents;
             onCall?.Invoke();
             ct.ThrowIfCancellationRequested();
             if (throws) throw new InvalidOperationException("pagos roto");
-            return Task.FromResult(outcome);
+            if (gate is not null) await gate;   // deja la devolucion "en curso" para probar dos cambios a la vez
+            return outcome;
         }
     }
 
@@ -208,27 +229,39 @@ public class AdminOrderServiceTests
     }
 
     [Fact]
-    public async Task Si_falla_la_liberacion_el_pedido_sigue_Confirmado_y_se_puede_reintentar()
+    public async Task Si_falla_la_liberacion_despues_de_devolver_el_cobro_el_pedido_se_cancela_igual_con_el_stock_pendiente()
     {
-        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
-        var r = await Svc(repo, new ScriptedStock(failRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
-        Assert.Equal(ChangeStatusOutcome.StockReleaseFailed, r.Outcome);
-        Assert.Equal(OrderStatus.Confirmado, o.Status);
-        Assert.Equal(0, repo.Saves);
-
-        var retry = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
-        Assert.Equal(ChangeStatusOutcome.Changed, retry.Outcome);
+        // El cobro ya se devolvio y eso no se deshace: dejar el pedido Confirmado permitiria entregarlo con la plata devuelta.
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o); var refunds = new ScriptedRefunds();
+        var r = await Svc(repo, new ScriptedStock(failRelease: true), refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.True(r.StockReleasePending);
         Assert.Equal(OrderStatus.Cancelado, o.Status);
+        Assert.True(o.StockReleasePending);
+        Assert.Equal(1, refunds.Calls);
+        Assert.Equal(1, repo.Saves);   // la transaccion se confirma: el estado, el historial y la marca se guardan juntos
+        Assert.Equal(OrderStatus.Cancelado, o.History[^1].ToStatus);
     }
 
     [Fact]
-    public async Task Si_el_stock_tarda_mas_que_el_timeout_se_trata_como_liberacion_fallida_y_no_como_error_500()
+    public async Task Cancelar_con_el_stock_liberado_no_deja_marca_de_stock_pendiente()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.False(r.StockReleasePending);
+        Assert.False(o.StockReleasePending);
+    }
+
+    [Fact]
+    public async Task Si_el_stock_tarda_mas_que_el_timeout_se_trata_como_liberacion_pendiente_y_no_como_error_500()
     {
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
         var r = await Svc(repo, new ScriptedStock(timeoutOnRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
-        Assert.Equal(ChangeStatusOutcome.StockReleaseFailed, r.Outcome);
-        Assert.Equal(OrderStatus.Confirmado, o.Status);
-        Assert.Equal(0, repo.Saves);
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.True(r.StockReleasePending);
+        Assert.Equal(OrderStatus.Cancelado, o.Status);
+        Assert.Equal(1, repo.Saves);
     }
 
     [Fact]
@@ -289,6 +322,7 @@ public class AdminOrderServiceTests
         var r = await Svc(repo, stock, new ScriptedRefunds(RefundOutcome.Unavailable)).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
         Assert.Equal(ChangeStatusOutcome.RefundFailed, r.Outcome);
         Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.False(o.StockReleasePending);   // nada se devolvio: no hay nada pendiente
         Assert.Equal(0, stock.Releases);   // el stock no se toca hasta que la plata este devuelta
         Assert.Equal(0, repo.Saves);
 
@@ -309,16 +343,27 @@ public class AdminOrderServiceTests
     }
 
     [Fact]
-    public async Task Si_falla_el_stock_despues_de_devolver_el_cobro_el_reintento_vuelve_a_pedir_la_devolucion_que_es_idempotente()
+    public async Task Si_falla_el_stock_despues_de_devolver_el_cobro_un_segundo_intento_es_409_y_no_devuelve_el_cobro_de_nuevo()
     {
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o); var refunds = new ScriptedRefunds();
         var first = await Svc(repo, new ScriptedStock(failRelease: true), refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
-        Assert.Equal(ChangeStatusOutcome.StockReleaseFailed, first.Outcome);
-        Assert.Equal(OrderStatus.Confirmado, o.Status);
+        Assert.Equal(ChangeStatusOutcome.Changed, first.Outcome);
 
-        var retry = await Svc(repo, new ScriptedStock(), refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
-        Assert.Equal(ChangeStatusOutcome.Changed, retry.Outcome);
-        Assert.Equal(2, refunds.Calls);   // Payments responde REEMBOLSADO sin devolver otra vez
+        // El pedido ya esta Cancelado (el stock lo termina el worker): no hace falta reintentar y el panel no puede repetir la cancelacion.
+        var again = await Svc(repo, new ScriptedStock(), refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+        Assert.Equal(ChangeStatusOutcome.InvalidTransition, again.Outcome);
+        Assert.Equal(1, refunds.Calls);
+    }
+
+    [Fact]
+    public async Task Un_pedido_cancelado_con_el_stock_pendiente_no_se_puede_marcar_como_entregado()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        await Svc(repo, new ScriptedStock(failRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Entregado", default);
+        Assert.Equal(ChangeStatusOutcome.InvalidTransition, r.Outcome);
+        Assert.Equal(OrderStatus.Cancelado, o.Status);
     }
 
     [Fact]
@@ -543,11 +588,11 @@ public class AdminOrderServiceTests
     {
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
         var gate = new TaskCompletionSource();
-        var stock = new ScriptedStock(gate: gate.Task);   // la cancelacion queda "en curso" mientras libera el stock
-        var refunds = new ScriptedRefunds();
+        var stock = new ScriptedStock();
+        var refunds = new ScriptedRefunds(gate: gate.Task);   // la cancelacion queda "en curso" mientras devuelve el cobro
 
         var cancel = Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Error en el pedido");
-        while (stock.Releases == 0) await Task.Yield();   // la cancelacion ya tiene tomado el pedido
+        while (refunds.Calls == 0) await Task.Yield();   // la cancelacion ya tiene tomado el pedido
         var deliver = Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Entregado", default);
         await Task.Delay(100);
         Assert.False(deliver.IsCompleted);   // el segundo espera: no ve Confirmado hasta que el primero termine
@@ -562,6 +607,56 @@ public class AdminOrderServiceTests
         Assert.Equal(1, refunds.Calls);
         var adminRows = (await Svc(repo, stock, refunds).HistoryAsync(o.Id, default))!.Where(h => h.ActorType == "Admin").ToList();
         Assert.Single(adminRows);   // una sola fila del admin: no queda "Entregado" ni una cancelacion repetida
+    }
+
+    [Fact]
+    public async Task Un_segundo_admin_no_espera_a_Inventario_porque_el_pedido_ya_esta_confirmado_como_Cancelado()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var gate = new TaskCompletionSource();
+        var stock = new ScriptedStock(gate: gate.Task);   // la liberacion del stock queda "en curso"
+        var refunds = new ScriptedRefunds();
+
+        var cancel = Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Error en el pedido");
+        while (stock.Releases == 0) await Task.Yield();   // el pedido ya se confirmo y ahora se libera el stock
+
+        var deliver = Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Entregado", default);
+        Assert.Same(deliver, await Task.WhenAny(deliver, Task.Delay(2000)));   // contesta sin esperar a Inventario
+        Assert.Equal(ChangeStatusOutcome.InvalidTransition, deliver.Result.Outcome);
+        Assert.False(cancel.IsCompleted);   // y la cancelacion sigue esperando al stock
+
+        gate.SetResult();
+        Assert.Equal(ChangeStatusOutcome.Changed, (await cancel).Outcome);
+        Assert.Equal(1, refunds.Calls);
+    }
+
+    [Fact]
+    public async Task El_pedido_ya_esta_confirmado_como_Cancelado_cuando_se_llama_a_Inventario()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var savesAlLiberar = -1; var estadoAlLiberar = OrderStatus.Confirmado; var marcaAlLiberar = false;
+        var stock = new ScriptedStock(onRelease: () => { savesAlLiberar = repo.Saves; estadoAlLiberar = o.Status; marcaAlLiberar = o.StockReleasePending; });
+
+        var r = await Svc(repo, stock).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(1, savesAlLiberar);                     // el commit ya se hizo: si Inventario o el proceso fallan, el pedido ya es Cancelado
+        Assert.Equal(OrderStatus.Cancelado, estadoAlLiberar);
+        Assert.True(marcaAlLiberar);                         // y con la marca puesta, para que el worker termine el trabajo
+        Assert.False(o.StockReleasePending);                 // la marca se baja cuando el stock volvio
+        Assert.Equal(1, repo.MarkedReleased);
+    }
+
+    [Fact]
+    public async Task Si_falla_bajar_la_marca_la_cancelacion_igual_se_completa_y_el_worker_la_baja()
+    {
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o) { MarkFails = true };
+        var r = await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Cancelado", default, note: "Motivo de prueba");
+
+        Assert.Equal(ChangeStatusOutcome.Changed, r.Outcome);
+        Assert.Equal(OrderStatus.Cancelado, o.Status);
+        Assert.True(o.StockReleasePending);   // el stock volvio pero la marca sigue: el barredor repite la liberacion (idempotente) y la baja
+        Assert.True(r.StockReleasePending);
     }
 
     [Fact]
@@ -628,11 +723,24 @@ public class AdminOrderServiceTests
         var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
         var before = (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Count;
 
-        await Svc(repo, new ScriptedStock(failRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, "Admin Uno", note: "Motivo de prueba");   // stock caido
         await Svc(repo, new ScriptedStock(), new ScriptedRefunds(RefundOutcome.Unavailable)).ChangeStatusAsync(o.Id, "Cancelado", default, "Admin Uno", note: "Motivo de prueba");   // Pagos caido
         await Svc(repo, new ScriptedStock()).ChangeStatusAsync(o.Id, "Confirmado", default, "Admin Uno");   // estado no permitido
 
         Assert.Equal(before, (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Count);
+    }
+
+    [Fact]
+    public async Task Si_el_stock_falla_despues_de_devolver_el_cobro_el_cambio_queda_en_el_historial_una_sola_vez()
+    {
+        // Inventario caido ya no deshace la cancelacion: el cobro esta devuelto y el pedido se confirma como Cancelado.
+        var o = NewOrder(); var repo = new InMemoryAdminOrders(o);
+        var before = (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!.Count;
+
+        await Svc(repo, new ScriptedStock(failRelease: true)).ChangeStatusAsync(o.Id, "Cancelado", default, "Admin Uno", note: "Motivo de prueba");
+
+        var history = (await Svc(repo, new ScriptedStock()).HistoryAsync(o.Id, default))!;
+        Assert.Equal(before + 1, history.Count);
+        Assert.Equal("Cancelado", history.Last().To);
     }
 
     [Fact]

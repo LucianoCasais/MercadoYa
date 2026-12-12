@@ -78,7 +78,8 @@ public sealed class OrderTableRulesTests(PostgresFixture pg)
 
         Assert.Contains("ix_order_createdat", names);   // listado del panel sin filtro (ORDER BY CreatedAt DESC, Id)
         Assert.Contains("ix_order_status", names);      // listado del panel filtrado por estado
-        Assert.Contains("ix_order_pending", names);     // barredor del worker
+        Assert.Contains("ix_order_pending", names);     // barredor del worker: pedidos Pendiente sin publicar
+        Assert.Contains("ix_order_stockrelease", names);   // barredor del worker: cancelaciones con el stock pendiente
         Assert.DoesNotContain("ix_order_user", names);  // ninguna consulta lista pedidos por usuario
     }
 }

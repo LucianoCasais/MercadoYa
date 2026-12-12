@@ -61,7 +61,7 @@ export class AdminOrdersApi {
 
   /**
    * Confirmado -> Entregado | Cancelado. Cancelar exige `note` (el motivo, de 3 a 200 caracteres), devuelve el cobro y libera el stock;
-   * 503 si Pagos o el stock no responden (el pedido sigue Confirmado); 409 si el pedido ya no esta Confirmado o lo esta cambiando otra persona.
+   * 503 si Pagos no responde (el pedido sigue Confirmado; si es Inventario el que no responde despues de devolver el cobro, queda Cancelado y el worker libera el stock); 409 si el pedido ya no esta Confirmado o lo esta cambiando otra persona.
    */
   changeStatus(id: string, status: AdminTargetStatus, note?: string): Observable<Order> {
     return this.http.patch<Order>(`${this.base}/${encodeURIComponent(id)}/status`, note ? { status, note } : { status });

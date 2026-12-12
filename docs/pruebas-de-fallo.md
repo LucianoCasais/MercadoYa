@@ -27,6 +27,7 @@ El comportamiento esperado de cada escenario está en [secuencia-checkout-saga.m
 | Pausa de reencolado sin bloqueo | `OrderSagaRabbitTests.Un_mensaje_que_espera_para_volver_a_la_cola_no_frena_a_los_demas_pedidos` | Con la pausa en 20 s, el pedido de atrás se confirma en menos de 10 s |
 | Módulo de pedidos sin catálogo | `PedidosModuleWiringTests` | El contenedor del worker (solo el módulo, con validación) se construye: no falta ninguna dependencia |
 | Cancelar con motivo | `AdminOrderServiceTests` (motivo ausente, corto o largo), `OrderHistoryStoreTests` (`CHECK` de la tabla) | Cancelar sin motivo se rechaza en la API (400) y en la base; el motivo y el id del admin quedan en el historial |
+| Cancelar con Inventario caído | `AdminOrderServiceTests.Si_falla_la_liberacion_despues_de_devolver_el_cobro_...`, `PendingStockReleaseSweeperTests` y `OrderStockReleasePendingTests` | Si Inventario falla después de devolver el cobro, el pedido queda `Cancelado` con la marca `StockReleasePending` (guardada con el historial, en PostgreSQL real) y no se puede entregar; el barredor libera el stock con el motivo `Cancelacion` cuando Inventario vuelve, y no lo hace dos veces |
 | Devolución del cobro al rechazar | `OrderSagaProcessorTests.Pagos_caido_...` y `Si_pierde_la_carrera_despues_de_cobrar_...` | `PagoNoDisponible` libera el stock y pide la devolución; si un worker cobra un pedido ya rechazado, devuelve su cobro; si Pagos no responde se reintenta con el stock ya liberado |
 | Misma clave con otro carrito | `CheckoutServiceTests.Misma_clave_con_otro_carrito_...` | Responde 409 sin crear ni devolver ningún pedido, también cuando la otra request gana la carrera |
 | Stock o Payments lentos o caídos | `ResilienceTests`, `OrderSagaProcessorTests` | Reintentos, circuit breaker y mapeo a `StockNoDisponible` / `PagoNoDisponible` |
@@ -314,6 +315,25 @@ Es la respuesta al riesgo de que la infraestructura agregada impida demostrar el
 
 **Por qué la `api` arranca sin RabbitMQ.** En el compose espera a que esté `healthy`, pero la dependencia es opcional (`required: false`, Docker Compose 2.20 o posterior): si RabbitMQ no arranca, la `api` y la `web` levantan igual. Para el `worker` es obligatoria, porque sin la cola no tiene nada que hacer. Por eso el paso 2 nombra los servicios: `docker compose up -d` a secas también levanta la `api` y la `web`, pero intenta arrancar el `worker` y termina con `dependency failed to start`.
 
+### 2.17 Inventario no responde al cancelar, después de devolver el cobro
+
+Inventario es la propia `api`, así que no se lo puede apagar sin apagar todo. Para que no responda solo en ese momento se retiene la fila del producto en la base durante 45 segundos: la liberación del stock espera ese bloqueo y la API corta a los 5 s (el mismo timeout que ante una caída). Comandos de PowerShell, desde la raíz del repo. Como ejemplo se usa el producto *Arroz largo fino 1 kg*; sirve cualquier otro, cambiando el nombre en las consultas.
+
+1. Comprar 1 unidad del producto desde la web y esperar a que el pedido quede `Confirmado`. Anotar el stock:
+   ```powershell
+   'SELECT "Name", "Stock" FROM catalogo."Product" WHERE "Name" ILIKE ''%arroz largo fino%'';' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   ```
+2. En una terminal, retener el producto durante 45 segundos (termina solo):
+   ```powershell
+   'BEGIN; SELECT "Id" FROM catalogo."Product" WHERE "Name" ILIKE ''%arroz largo fino%'' FOR UPDATE; SELECT pg_sleep(45); COMMIT;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   ```
+3. Mientras corre, en el panel de administración, **Cancelar** el pedido con un motivo (tarda unos 5 s). En otra terminal:
+   ```powershell
+   'SELECT left("Id"::text,8) AS pedido, "Status", "StockReleasePending" FROM pedidos."Order" ORDER BY "CreatedAt" DESC LIMIT 3;' | docker compose exec -T postgres psql -U mercadoya -d mercadoya
+   ```
+   **Esperado:** el panel muestra el pedido `Cancelado` (no un error); en la consulta figura `Cancelado` con `StockReleasePending` en `t`, y el stock del producto sigue igual que en el paso 1. **Marcar entregado** sobre ese pedido responde que ya está Cancelado.
+4. Esperar a que termine el paso 2 y unos 2 minutos más, y repetir la consulta del paso 3 y la del paso 1. **Esperado:** `StockReleasePending` pasa a `f` y el stock del producto sube 1. En `docker compose logs worker --tail 20` figura `Pedido ... cancelado: se libero el stock que habia quedado pendiente`. El cobro no se devolvió de nuevo.
+
 ## 3. Registro de resultados
 
 Cada escenario se comprueba de dos maneras: el test automático (sección 1) y la prueba manual con el sistema completo (sección 2). La columna *Manual* se completa con fecha y resultado cada vez que se corre; la verificación desde cero del 25/11 (checklist E2E, [verificacion.md](verificacion.md)) cubrió los escenarios que figuran con esa fecha.
@@ -336,6 +356,7 @@ Cada escenario se comprueba de dos maneras: el test automático (sección 1) y l
 | 2.14 Contraseña de RabbitMQ desde `.env` | Ninguno (solo manual) | OK | 04/12 | Con `RABBITMQ_PASSWORD=Otra.Clave-2026` y el volumen del broker vacío: la consola respondió 200 con la clave nueva y 401 con `mercadoya_dev`; api y worker quedaron `healthy` y una compra se confirmó. Con una contraseña con espacio, el contenedor de RabbitMQ no arrancó y el log dijo que la contraseña tiene caracteres no permitidos (se reinició en bucle por la política de reinicio). Al volver al valor por defecto, la consola respondió 200 con `mercadoya_dev` y los servicios quedaron `healthy` |
 | 2.15 Textos con emojis | `TextLimitsApiTests`, `TextParityStoreTests`, `TextRulesTests`, `AdminOrderServiceTests` | OK | 04/12 | Se alineó el formulario web con la API (`charLength`). Pasos 1 a 3 en el navegador (web reconstruida con `docker compose up -d --build`): el contador cuenta emojis como 1 carácter y el botón/validación se habilitan igual que lo hace la API. Después, `checklist_e2e.py`: 36 de 36 OK |
 | 2.16 Modo de respaldo `Sync` | `CheckoutServiceTests`, `CheckoutApiTests` | OK | 08/12 | En un sistema creado desde cero, con RabbitMQ detenido y sin worker: compra `Confirmado` en una sola respuesta (3 s la primera después de arrancar; las siguientes, 0,2 s), stock −1, reserva `Confirmada` y cobro `Aprobado`. Repetir la misma clave devolvió el mismo pedido. La compra de $ 9,99 quedó `Rechazado (PagoFallido)` y el stock volvió. Cancelar devolvió el cobro y el stock, y entregar también funcionó. En el navegador, una compra con retiro y otra con envío, las dos `Confirmado`. Al volver al modo normal, `checklist_e2e.py`: 36 de 36 OK. Con un RabbitMQ que no arranca, el compose de ese momento no levantaba ni la `api` ni la `web`; se corrigió el mismo día y se repitió la prueba. Con la contraseña inválida y ningún dato creado, `docker compose up -d payments web` dejó todo andando en 38 s y las mismas comprobaciones dieron bien; con un RabbitMQ colgado tardó 109 s. En modo normal y con RabbitMQ roto, el catálogo y el panel respondieron 200 y la compra, 503. Al volver, otra vez 36 de 36 |
+| 2.17 Inventario caído al cancelar (stock pendiente) | `AdminOrderServiceTests`, `PendingStockReleaseSweeperTests`, `OrderStockReleasePendingTests` | OK | 12/12 | Con el sistema recién creado (`docker compose down -v`) y el producto retenido en la base: el pedido quedó `Cancelado` con `StockReleasePending` en `t` y, al soltar el bloqueo, el barredor lo bajó a `f` y el stock del producto subió de 29 a 30 |
 
 La devolución al rechazar por `PagoNoDisponible` (nota de 2.2) se agregó después de la corrida del 28/11 y se comprobó el 04/12 con dos corridas: `payments` apagado todo el tiempo y `payments` que vuelve antes de agotar las entregas (ver la fila de 2.2).
 

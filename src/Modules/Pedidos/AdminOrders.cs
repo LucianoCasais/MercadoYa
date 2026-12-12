@@ -31,6 +31,8 @@ public interface IAdminOrderRepository
     /// Un segundo cambio sobre el mismo pedido espera, y cuando entra ve el estado ya cambiado. Lanza OrderBusyException si la
     /// espera pasa de 30 s.
     Task<IOrderChange?> BeginChangeAsync(Guid orderId, CancellationToken ct);
+    /// Baja la marca StockReleasePending de un pedido Cancelado cuyo stock ya se libero. Devuelve false si ya no la tenia.
+    Task<bool> MarkStockReleasedAsync(Guid orderId, CancellationToken ct);
 }
 
 /// Un cambio de estado en curso: el pedido con la fila bloqueada (SELECT ... FOR UPDATE dentro de una transaccion). Si se libera sin
@@ -49,17 +51,25 @@ public interface IOrderChange : IAsyncDisposable
 /// Otro cambio sobre el mismo pedido sigue en curso despues de esperarlo el tiempo maximo.
 public sealed class OrderBusyException(Exception? inner = null) : Exception("El pedido esta siendo modificado por otra persona.", inner);
 
-public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidNote, InvalidTransition, Busy, StockReleaseFailed, RefundFailed }
-public sealed record ChangeStatusResult(ChangeStatusOutcome Outcome, OrderResponse? Order = null, string? Detail = null);
+public enum ChangeStatusOutcome { Changed, NotFound, InvalidStatus, InvalidNote, InvalidTransition, Busy, RefundFailed }
+/// StockReleasePending = el pedido quedo Cancelado y el cobro devuelto, pero Inventario no respondio: el stock lo libera el worker despues.
+public sealed record ChangeStatusResult(ChangeStatusOutcome Outcome, OrderResponse? Order = null, string? Detail = null, bool StockReleasePending = false);
 
 /// Gestion de pedidos por el administrador: listar y pasar un pedido Confirmado a Entregado o Cancelado.
 /// Todo el cambio ocurre con la fila del pedido bloqueada: si dos admins (o dos clics) cambian el mismo pedido a la vez, el segundo
 /// espera, ve el estado nuevo y recibe 409. Sin el bloqueo los dos verian Confirmado, y "Cancelado" devolveria el cobro de un pedido
 /// que el otro acaba de entregar; un UPDATE condicional al final no alcanza porque la devolucion ya se habria hecho.
-/// Cancelar devuelve el cobro (Payments.RefundOrder) y libera el stock, las dos operaciones idempotentes, ANTES de cambiar el
-/// estado: si alguna falla el pedido sigue Confirmado y el admin puede reintentar sin riesgo de devolver o liberar dos veces.
-/// Se devuelve primero la plata y despues el stock: si lo segundo falla, lo peor que queda es stock retenido de mas (se arregla
-/// reintentando); al reves, el stock quedaria a la venta mientras el pedido sigue Confirmado.
+/// Cancelar devuelve el cobro (Payments.RefundOrder) y libera el stock, las dos operaciones idempotentes. Orden:
+/// 1) se devuelve el cobro; 2) se confirma el pedido como Cancelado, ya con la marca StockReleasePending, y se suelta el bloqueo;
+/// 3) recien despues se libera el stock y se baja la marca.
+/// - Si falla la devolucion no se toco nada: el pedido sigue Confirmado, con su cobro, y el admin puede reintentar sin riesgo.
+/// - Despues de devolver el cobro no hay vuelta atras (la plata ya esta devuelta) y dejar el pedido Confirmado permitiria entregarlo con
+///   el cobro devuelto. Por eso el pedido se confirma como Cancelado ANTES de llamar a Inventario: la ventana en que puede quedar
+///   Confirmado con el cobro devuelto es solo la que hay entre la respuesta de Pagos y el commit (milisegundos), y no incluye la
+///   llamada a Inventario, que puede tardar o fallar. Si Inventario falla (o se cae el proceso despues del commit), el pedido queda
+///   Cancelado con la marca puesta: lo peor es stock retenido de mas por un rato, y el worker lo libera apenas Inventario responda
+///   (PendingStockReleaseSweeper).
+/// Se devuelve primero la plata y despues el stock: al reves el stock quedaria a la venta mientras el pedido sigue Confirmado.
 public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient stock, IPaymentRefunds refunds, ILogger<AdminOrderService> logger)
 {
     public const int DefaultPageSize = 20;
@@ -126,8 +136,9 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
     /// adminName y adminId salen del token del admin y quedan en el historial del pedido. note es el motivo: al cancelar es
     /// obligatorio; al marcar como entregado es opcional. Si se manda, de 3 a 200 caracteres (contados como la base).
     /// Orden: 1) se valida todo (la nota exactamente como la tabla); 2) con el pedido bloqueado se registra el cambio en la transaccion
-    /// y la base lo valida; 3) recien ahi se devuelve el cobro y se libera el stock; 4) se confirma. Los pasos 3 son los que no se pueden
-    /// deshacer, asi que van despues de todo lo que podia fallar por datos.
+    /// y la base lo valida; 3) recien ahi, al cancelar, se devuelve el cobro, que no se puede deshacer, asi que va despues de todo lo que
+    /// podia fallar por datos; 4) se confirma la transaccion (al cancelar, con la marca de stock pendiente) y se suelta el bloqueo;
+    /// 5) al cancelar, se libera el stock y se baja la marca (ver la descripcion de la clase).
     public async Task<ChangeStatusResult> ChangeStatusAsync(Guid orderId, string? requested, CancellationToken ct,
         string? adminName = null, string? adminId = null, string? note = null)
     {
@@ -165,17 +176,35 @@ public sealed class AdminOrderService(IAdminOrderRepository orders, IStockClient
             // plata ya devuelta quedaria con el pedido todavia Confirmado (el rollback descartaria el cambio). Cada llamada tiene su timeout.
             ct = CancellationToken.None;
             if (await RefundAsync(order, ct) is { } refundFailure) return refundFailure;
-
-            try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                logger.LogError(ex, "No se pudo liberar el stock al cancelar el pedido {OrderId}", order.Id);
-                return new(ChangeStatusOutcome.StockReleaseFailed, Detail: "No se pudo liberar el stock, el pedido no se cancelo. Reintenta.");
-            }
+            // El cobro ya esta devuelto: el pedido se confirma como Cancelado pase lo que pase con el stock. La marca se guarda junto con
+            // el estado y se baja cuando Inventario libera el stock.
+            order.StockReleasePending = true;
         }
 
-        await change.CommitAsync(ct);
-        return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order));
+        await change.CommitAsync(ct);   // desde aca el pedido esta confirmado y su fila ya no esta bloqueada
+
+        var stockPending = to == OrderStatus.Cancelado && !await ReleaseStockAsync(order);
+        return new(ChangeStatusOutcome.Changed, CheckoutService.ToResponse(order), StockReleasePending: stockPending);
+    }
+
+    /// Libera el stock de un pedido que ya quedo Cancelado y baja la marca StockReleasePending. true = hecho. Si Inventario falla no
+    /// es un error de la cancelacion (el pedido ya esta Cancelado y el cobro devuelto): la marca queda y el worker lo reintenta.
+    /// Tampoco lo es que falle bajar la marca: el stock ya volvio y el barredor repite la liberacion, que es idempotente, y la baja.
+    private async Task<bool> ReleaseStockAsync(Order order)
+    {
+        try { await stock.ReleaseAsync(order.Id, StockReleaseReason.Cancelacion, CancellationToken.None); }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "No se pudo liberar el stock al cancelar el pedido {OrderId}: queda Cancelado con el stock pendiente y el worker lo reintenta", order.Id);
+            return false;
+        }
+        try { await orders.MarkStockReleasedAsync(order.Id, CancellationToken.None); }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "El stock del pedido cancelado {OrderId} se libero, pero no se pudo bajar la marca de stock pendiente: el worker la baja", order.Id);
+            return false;
+        }
+        return true;
     }
 
     /// Devuelve el cobro del pedido. null = listo para seguir cancelando; si no, el resultado con el que se corta la cancelacion.

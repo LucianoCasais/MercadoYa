@@ -24,6 +24,7 @@ erDiagram
         timestamptz CreatedAt "alta"
         timestamptz UpdatedAt "ultimo cambio de estado"
         timestamptz PublishedAt "ultima publicacion en la cola"
+        boolean StockReleasePending "cancelado con el stock sin liberar"
     }
     OrderItem {
         uuid OrderId PK
@@ -62,6 +63,7 @@ La API valida primero y responde 400 con un mensaje por campo; la tabla es la ú
 | Entrega y contacto | `Order` | Forma de entrega `Retiro`/`Envio`, dirección solo con `Envio`, teléfono de 8 a 15 dígitos y email con forma `a@b.c` |
 | `UNIQUE (UserId, IdempotencyKey)` | `Order` | Un doble clic o un reintento no crea dos pedidos |
 | Cancelar exige motivo | `OrderStatusHistory` | `Note` obligatoria (3 a 200 caracteres) cuando `ToStatus = 'Cancelado'` |
+| Stock pendiente solo en un pedido Cancelado | `Order` (`ck_order_stockpending`) | `StockReleasePending` solo puede ser verdadero si el pedido está `Cancelado`: un pedido Confirmado, Entregado o Pendiente nunca tiene "stock por liberar" |
 
 ### Cómo cuenta la API los textos (igual que PostgreSQL)
 
@@ -84,10 +86,15 @@ Cancelar toca tres cosas: el pedido, el cobro (devolución) y el stock. La devol
 1. Se valida el estado y el motivo (400 si algo no cumple; no se toca nada).
 2. Se abre la transacción y se bloquea el pedido (`SELECT … FOR UPDATE`).
 3. Se escribe el cambio en la transacción **sin confirmarla** (`SaveAsync`): acá disparan los CHECK de la tabla.
-4. Recién entonces se devuelve el cobro y se libera el stock.
-5. Se confirma la transacción.
+4. Recién entonces se devuelve el cobro.
+5. Se confirma la transacción, ya con `StockReleasePending = true`, y se suelta el bloqueo del pedido.
+6. Después se libera el stock y se baja la marca.
 
-Si la base rechaza el paso 3, no se devolvió nada. Si la devolución falla (Pagos caído), la transacción se descarta y el pedido sigue Confirmado: se puede reintentar y es idempotente. Riesgo residual: que falle el `COMMIT` mismo después de devolver el cobro (una caída de la base justo en ese instante, no una regla de datos); el reintento de la cancelación lo deja consistente.
+Si la base rechaza el paso 3, no se devolvió nada. Si la devolución falla (Pagos caído), la transacción se descarta y el pedido sigue Confirmado: se puede reintentar y es idempotente.
+
+**Por qué el stock va después del commit.** Después de devolver el cobro no hay vuelta atrás (la plata está devuelta), y dejar el pedido Confirmado permitiría entregarlo con el cobro devuelto. Por eso el pedido se confirma como **Cancelado antes de llamar a Inventario**, con la marca `StockReleasePending = true` en la misma transacción que el estado y el historial. Después se libera el stock y se baja la marca. Si Inventario falla (o el proceso cae después del commit), el pedido queda Cancelado con la marca puesta, y el barredor del worker (`PendingStockReleaseSweeper`, cada 60 s) pide a Inventario que libere el stock (motivo `Cancelacion`, idempotente) y la baja cuando responde. Mientras tanto lo peor que pasa es que el stock queda retenido de más unos minutos; la plata y el estado del pedido ya son los correctos. La marca se puede ver con `SELECT "Id" FROM pedidos."Order" WHERE "StockReleasePending"`. Además el bloqueo del pedido se suelta en el commit, así que un segundo admin ve el estado nuevo (409) sin esperar a Inventario.
+
+Riesgo residual: que el proceso o la base caigan **entre la respuesta de Pagos y el commit** (milisegundos; no incluye la llamada a Inventario, que antes sí estaba en esa ventana). El pedido queda Confirmado con el cobro devuelto y el reintento de la cancelación lo deja consistente (la devolución es idempotente). Cerrarlo del todo exigiría guardar la intención antes de devolver el cobro, con un estado intermedio `Cancelando` y un barredor que la termine (ver [secuencia-checkout-saga.md](secuencia-checkout-saga.md), sección 10).
 
 ## 3. Índices: qué consulta usa cada uno
 
@@ -98,6 +105,7 @@ Cada índice existe porque lo usa una consulta real (cada índice extra encarece
 | Listado del panel de admin sin filtro: `ORDER BY CreatedAt DESC, Id` paginado | `ix_order_createdat` (`CreatedAt DESC, Id`) | Devuelve las filas ya ordenadas: la página 1 lee solo las primeras N entradas del índice en vez de ordenar todos los pedidos. El `Id` desempata para que la paginación sea estable |
 | Listado del panel filtrado por estado: `WHERE Status = … ORDER BY CreatedAt DESC, Id` | `ix_order_status` (`Status, CreatedAt DESC, Id`) | Mismo criterio, con el estado como prefijo. También sirve al conteo por estado |
 | Barredor del worker: pedidos `Pendiente` sin publicar hace un rato (`ORDER BY PublishedAt`, `FOR UPDATE SKIP LOCKED`) | `ix_order_pending` (`PublishedAt WHERE Status = 'Pendiente'`) | Índice parcial: solo contiene los pedidos en curso, que son pocos aunque haya millones de pedidos resueltos |
+| Barredor del worker: cancelaciones con el stock sin liberar (`WHERE StockReleasePending ORDER BY UpdatedAt`) | `ix_order_stockrelease` (`UpdatedAt WHERE StockReleasePending`) | Índice parcial: casi siempre vacío (solo tiene un pedido mientras Inventario no responde después de una cancelación) |
 | Repetición de un pedido: `WHERE UserId = … AND IdempotencyKey = …` | Índice de `UNIQUE (UserId, IdempotencyKey)` | El mismo índice que garantiza la unicidad sirve para la búsqueda |
 | Ver un pedido: `WHERE Id = … AND UserId = …` | Clave primaria `Id` | Filtra por `Id` y después comprueba el dueño |
 | Líneas de un pedido (`Include(Items)`) | Clave primaria de `OrderItem` (`OrderId, ProductId`) | Su prefijo `OrderId` es el índice de la clave foránea |
@@ -138,6 +146,7 @@ Pedido de un cliente, con su entrega y su estado.
 | `CreatedAt` | timestamptz | No | Por defecto `now()` | Alta del pedido |
 | `UpdatedAt` | timestamptz | No | Por defecto `now()` | Último cambio de estado |
 | `PublishedAt` | timestamptz | No | Por defecto `now()` | Última vez que se publicó en la cola (alta o republicación del barredor) |
+| `StockReleasePending` | boolean | No | Por defecto `false`; solo puede ser `true` si `Status` = Cancelado (`ck_order_stockpending`) | El pedido se canceló y el cobro ya se devolvió, pero Inventario no respondió al liberar el stock: el worker lo libera y baja la marca |
 
 ### `pedidos.OrderItem`
 

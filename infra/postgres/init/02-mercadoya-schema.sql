@@ -98,9 +98,11 @@ CREATE TABLE pedidos."Order" (
   "CreatedAt"      timestamptz NOT NULL DEFAULT now(),
   "UpdatedAt"      timestamptz NOT NULL DEFAULT now(),
   "PublishedAt"    timestamptz NOT NULL DEFAULT now(),   -- ultima vez que se publico OrderRequested (alta o republicacion del barredor)
+  "StockReleasePending" boolean NOT NULL DEFAULT false,  -- cancelado con el cobro ya devuelto, pero con el stock todavia sin liberar (lo termina el worker)
   UNIQUE ("UserId", "IdempotencyKey"),                   -- evita pedidos duplicados por doble clic
   CHECK (("Status" = 'Rechazado') = ("Reason" IS NOT NULL)),
-  CHECK (("DeliveryMethod" = 'Envio') = ("DeliveryAddress" IS NOT NULL))   -- la direccion existe solo si hay envio a domicilio
+  CHECK (("DeliveryMethod" = 'Envio') = ("DeliveryAddress" IS NOT NULL)),  -- la direccion existe solo si hay envio a domicilio
+  CONSTRAINT ck_order_stockpending CHECK (NOT "StockReleasePending" OR "Status" = 'Cancelado')   -- la marca de stock pendiente solo existe en un pedido Cancelado
 );
 -- Listado del panel de admin: ORDER BY "CreatedAt" DESC, "Id" (los mas nuevos primero; el Id desempata para que la paginacion sea estable).
 -- Sin filtro lo sirve ix_order_createdat y con filtro por estado, ix_order_status: ambos devuelven las filas ya ordenadas, sin sort.
@@ -109,6 +111,8 @@ CREATE INDEX ix_order_createdat ON pedidos."Order" ("CreatedAt" DESC, "Id");
 CREATE INDEX ix_order_status    ON pedidos."Order" ("Status", "CreatedAt" DESC, "Id");
 -- El barredor del worker busca solo pedidos Pendiente sin publicar hace un rato: indice parcial, chico aunque haya muchos pedidos.
 CREATE INDEX ix_order_pending ON pedidos."Order" ("PublishedAt") WHERE "Status" = 'Pendiente';
+-- El worker busca los pedidos Cancelado a los que les falta liberar el stock: indice parcial, casi siempre vacio.
+CREATE INDEX ix_order_stockrelease ON pedidos."Order" ("UpdatedAt") WHERE "StockReleasePending";
 
 -- Historial de estados: una fila por cada cambio del pedido, el alta incluida ("FromStatus" NULL). Responde "que paso con este pedido,
 -- quien lo cambio y cuando". La SAGA lo escribe en la MISMA sentencia que cambia el estado (CTE con UPDATE ... RETURNING), asi que el
