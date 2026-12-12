@@ -31,3 +31,13 @@ public interface IPendingOrderStore
     /// El reclamo es atomico (FOR UPDATE SKIP LOCKED): con dos workers barriendo a la vez, cada pedido lo reclama uno solo.
     Task<IReadOnlyList<Guid>> ClaimStaleAsync(TimeSpan olderThan, int limit, CancellationToken ct);
 }
+
+/// Puerto del worker para terminar las cancelaciones que quedaron con el stock sin liberar (Order.StockReleasePending): la devolucion
+/// del cobro ya se hizo y no se puede deshacer, asi que el pedido quedo Cancelado y lo que falta es solo devolver el stock.
+public interface IPendingStockReleaseStore
+{
+    /// Hasta `limit` pedidos Cancelado con el stock pendiente de liberar, los que hace mas que esperan primero.
+    Task<IReadOnlyList<Guid>> ListPendingStockReleasesAsync(int limit, CancellationToken ct);
+    /// Baja la marca de un pedido cuyo stock ya se libero. Devuelve false si ya no la tenia (otro worker se adelanto).
+    Task<bool> MarkStockReleasedAsync(Guid orderId, CancellationToken ct);
+}

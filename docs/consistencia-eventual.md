@@ -14,6 +14,7 @@ Es la contracara de elegir un checkout asíncrono: la compra no se resuelve dent
 | **Un solo estado final por pedido** | **Fuerte** | Cambio de estado condicional: `UPDATE ... WHERE Status = 'Pendiente'`. Si dos workers compiten, gana uno |
 | **Resultado del pedido** (Confirmado o Rechazado) | **Eventual** | Lo decide el `worker` después de responder `202 Accepted` |
 | **Stock que muestra el catálogo** respecto de pedidos en vuelo | **Eventual** (ventana corta) | La reserva ocurre en el worker; hasta entonces el catálogo muestra el stock anterior |
+| **Stock de un pedido cancelado** si Inventario no responde al cancelar | **Eventual** (hasta que Inventario vuelve; el barredor lo intenta cada 60 s) | El pedido queda Cancelado con la marca `StockReleasePending` y el worker libera el stock después; la plata ya está devuelta ([secuencia-checkout-saga.md](secuencia-checkout-saga.md), 5.4) |
 
 La regla del diseño: **el stock y el cobro nunca se contradicen; lo único que puede llegar "tarde" es la respuesta final al cliente**.
 
@@ -46,7 +47,7 @@ No es un valor fijo, depende de qué pase. En el camino feliz son unos segundos 
 |---|---|---|
 | Camino feliz | Unos segundos | Reservar + cobrar + confirmar |
 | Pago o stock lentos o caídos | Hasta unos 20–25 s en el peor caso | 3 reintentos con timeout de 5 s por intento y backoff; con el circuit breaker abierto falla enseguida |
-| Base de pedidos no disponible un momento | Hasta ~50 s | Se devuelve el mensaje a la cola con una pausa de 10 s, hasta 5 entregas (`x-delivery-limit`) |
+| Base de pedidos no disponible un momento | Hasta ~50 s | Se devuelve el mensaje a la cola con una pausa de 10 s, hasta 5 reentregas (`x-delivery-limit`; 6 entregas en total) |
 | **Worker caído** | **Hasta que vuelva a levantarse** | La cola es durable: el mensaje espera sin perderse |
 | RabbitMQ caído **al crear el pedido** | No hay ventana | La `api` no logra publicar: marca el pedido Rechazado (`BrokerNoDisponible`) y responde 503 al instante |
 
@@ -72,7 +73,7 @@ Cada pieza de la SAGA está pensada para que repetir un paso sea seguro. Estas s
 | Un pedido rechazado no queda con stock retenido | La compensación (liberar) es idempotente y se reintenta | `LastStockSagaTests`: pago rechazado y Payments caído devuelven el stock |
 | Un pedido no se pierde si el worker está apagado | Cola durable (quorum), mensaje persistente y publisher confirms | `OrderSagaRabbitTests`: pedido publicado con el worker apagado |
 
-Un detalle del orden de los pasos al rechazar: el worker **primero** deja el pedido Rechazado y **después** libera el stock. Si cae entre ambos pasos, la reentrega ve el pedido ya Rechazado y solo repite la liberación (idempotente). Nunca vuelve a reservar ni a cobrar un pedido ya compensado.
+Un detalle del orden de los pasos al rechazar: el worker **primero** deja el pedido Rechazado y **después** compensa (libera el stock y, según el motivo, devuelve el cobro). Si cae entre ambos pasos, la reentrega ve el pedido ya Rechazado y solo repite la compensación (idempotente). Nunca vuelve a reservar ni a cobrar un pedido ya compensado.
 
 ## 6. Qué decisión de diseño hay detrás (CAP)
 
@@ -89,8 +90,9 @@ En términos de CAP, para el stock y el cobro prioriza **consistencia** sobre di
 | Limitación | Qué pasa | Cómo se recuperaría |
 |---|---|---|
 | **Ventana entre guardar el pedido y publicar el mensaje** | Si la `api` cae justo después de guardar el pedido y antes de publicar, queda un pedido Pendiente sin mensaje | Se recupera solo: el barredor del worker lo vuelve a publicar a los 2 min y, si pasan 15 min sin resolverse, el pedido vence (Rechazado) y devuelve cobro y stock ([secuencia-checkout-saga.md](secuencia-checkout-saga.md#51-pedidos-que-se-quedan-pendiente)). No es un Outbox: la demora llega a unos 3 minutos |
-| **Base de pedidos caída durante las 5 entregas (~50 s)** | El mensaje llega a `orders.dead` y el pedido queda Pendiente | El barredor del worker lo vuelve a publicar a los 2 min; si la causa no se resuelve en 15 min, vence. También se puede republicar a mano (consola de RabbitMQ → exchange `orders` → *Publish message*, routing key `order.requested`). Es seguro: la SAGA es idempotente |
-| **Compensación que nunca funciona** | El pedido queda Rechazado y el stock reservado; el mensaje queda en `orders.dead` a la vista | Liberar a mano (misma operación idempotente) y descartar el mensaje |
+| **Base de pedidos caída durante las 6 entregas (~50 s)** | El mensaje llega a `orders.dead` y el pedido queda Pendiente | El barredor del worker lo vuelve a publicar a los 2 min; si la causa no se resuelve en 15 min, vence. También se puede republicar a mano (consola de RabbitMQ → exchange `orders` → *Publish message*, routing key `order.requested`). Es seguro: la SAGA es idempotente |
+| **Compensación que nunca funciona** | El pedido queda Rechazado, con el stock reservado y, si el cobro se aplicó, sin devolver; el mensaje queda en `orders.dead` a la vista | Volver a publicar el mensaje (consola de RabbitMQ → exchange `orders` → *Publish message*): el worker repite la compensación completa y devuelve el cobro y el stock. Liberar solo la reserva a mano no alcanza: no devuelve el cobro. Después, descartar el mensaje original |
+| **Cancelación con Inventario caído** | El pedido queda Cancelado y el cobro devuelto, pero el stock sigue retenido hasta que Inventario responde | El barredor del worker lo libera solo (cada 60 s); la marca `StockReleasePending` muestra cuáles faltan |
 | **Caché del catálogo en memoria de una sola `api`** | Con varias réplicas de la `api` el catálogo podría mostrar datos de hasta 60 s atrás | Caché distribuida o invalidación por mensaje. Hoy hay una sola réplica de `api` |
 
-La cola `orders.dead` debería estar siempre en 0. Cómo leerla: [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#3-cómo-leer-ordersdead).
+La cola `orders.dead` debería estar siempre en 0. Cómo leerla: [`pruebas-de-fallo.md`](./pruebas-de-fallo.md#4-cómo-leer-ordersdead).

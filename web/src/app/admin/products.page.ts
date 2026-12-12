@@ -10,6 +10,9 @@ import { problemText } from '../core/problem';
 import { MoneyPipe } from '../shared/money.pipe';
 import { ProductListState } from './product-list-state';
 
+/** 1 unidad, 2 unidades. */
+const units = (n: number): string => `${n} ${n === 1 ? 'unidad' : 'unidades'}`;
+
 /** Admin · Productos: listado (incluye inactivos), busqueda, ajuste de stock, baja logica y reactivacion. */
 @Component({
   selector: 'app-admin-products',
@@ -135,7 +138,7 @@ export class AdminProductsPage implements OnInit {
     const d = this.delta;
     if (d === null || !Number.isInteger(d) || d === 0) return 'Ingresá un número entero distinto de 0 (negativo para descontar).';
     if (Math.abs(d) > PRODUCT_LIMITS.maxStock) return `El ajuste puede ser de hasta ${PRODUCT_LIMITS.maxStock.toLocaleString('es-AR')} unidades.`;
-    if (p.stock + d < 0) return `No podés descontar más de ${p.stock} unidades.`;
+    if (p.stock + d < 0) return `No podés descontar más de ${units(p.stock)}.`;
     return '';
   }
 
@@ -150,7 +153,7 @@ export class AdminProductsPage implements OnInit {
         this.patch(p.id, { stock: r.stock });
         this.adjustingId.set(null);
         this.busyId.set(null);
-        this.notice.set({ ok: true, text: `Stock de "${p.name}" actualizado: ${r.stock} unidades (${delta > 0 ? '+' : ''}${delta}).` });
+        this.notice.set({ ok: true, text: `Stock de "${p.name}" actualizado: ${units(r.stock)} (${delta > 0 ? '+' : ''}${delta}).` });
       },
       error: (e: HttpErrorResponse) => {
         this.busyId.set(null);

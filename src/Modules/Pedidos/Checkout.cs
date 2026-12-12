@@ -7,8 +7,10 @@ namespace MercadoYa.Modules.Pedidos;
 public sealed record OrderLineRequest(int ProductId, int Quantity);
 /// DeliveryMethod es "Retiro" (en el local) o "Envio" (a domicilio). DeliveryAddress solo se usa con Envio. Telefono y email de contacto
 /// son siempre obligatorios.
+/// ExpectedTotalCents (opcional) es el total que el cliente vio al confirmar: si los precios cambiaron desde entonces, la API no crea el
+/// pedido y responde 409 con el total actual, para que el cliente confirme de nuevo con los precios nuevos. Si no se manda, se cobra el actual.
 public sealed record CreateOrderRequest(IReadOnlyList<OrderLineRequest>? Items, string? DeliveryMethod = null, string? DeliveryAddress = null,
-    string? ContactPhone = null, string? ContactEmail = null);
+    string? ContactPhone = null, string? ContactEmail = null, long? ExpectedTotalCents = null);
 public sealed record OrderLineResponse(int ProductId, string ProductName, long UnitPriceCents, int Quantity);
 public sealed record OrderResponse(Guid Id, string Status, string? Reason, long TotalCents, DateTimeOffset CreatedAt, IReadOnlyList<OrderLineResponse> Items, string BuyerName,
     string DeliveryMethod, string? DeliveryAddress, string ContactPhone, string ContactEmail);
@@ -64,12 +66,16 @@ public interface IOrderRepository
 
 /// Accepted = el pedido quedo Pendiente y se publico a RabbitMQ (modo Async, responde 202). BrokerDown = no se pudo publicar (503).
 /// KeyReused = la clave de idempotencia ya se uso para un pedido con otro contenido (409): no se devuelve ese pedido ni se crea otro.
-public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false, bool KeyReused = false)
+/// PriceChanged = el total que vio el cliente ya no coincide con los precios actuales (409): no se creo ningun pedido; CurrentTotalCents es el total de hoy.
+public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool Replayed, bool Accepted = false, bool BrokerDown = false, bool KeyReused = false,
+    bool PriceChanged = false, long? CurrentTotalCents = null)
 {
     public bool IsValid => Error is null;
     public static PlaceOrderResult Fail(string error) => new(null, error, false);
     public static PlaceOrderResult Reused() => new(null,
         "Esa clave de idempotencia ya se usó para un pedido con otro contenido. Para hacer un pedido nuevo hay que usar una clave nueva.", false, KeyReused: true);
+    public static PlaceOrderResult PriceChange(long currentTotalCents) => new(null,
+        "Los precios cambiaron desde que armaste el pedido. Revisá el total actual y confirmá de nuevo.", false, PriceChanged: true, CurrentTotalCents: currentTotalCents);
 }
 
 /// Checkout. Dos modos (Checkout:Mode, ver CheckoutOptions):
@@ -79,7 +85,8 @@ public sealed record PlaceOrderResult(OrderResponse? Order, string? Error, bool 
 ///    (BrokerNoDisponible) y la API responde 503: no quedan pedidos huerfanos.
 /// Las compensaciones (liberar stock) siguen la logica de la SAGA documentada.
 public sealed class CheckoutService(IProductLookup products, IStockClient stock, IPaymentGateway payments,
-    IOrderRepository orders, ILogger<CheckoutService> logger, IOrderPublisher? publisher = null, CheckoutOptions? options = null)
+    IOrderRepository orders, ILogger<CheckoutService> logger, IOrderPublisher? publisher = null, CheckoutOptions? options = null,
+    IPaymentRefunds? refunds = null)
 {
     public const int MaxLines = 50;
     public const int MaxQuantityPerLine = 99;
@@ -106,7 +113,11 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         var found = await products.GetAsync(lines.Select(l => l.ProductId).ToArray(), ct);
         foreach (var l in lines)
             if (!found.TryGetValue(l.ProductId, out var p) || !p.Active)
-                return PlaceOrderResult.Fail($"El producto {l.ProductId} no existe o no esta disponible.");
+            {
+                // Con el nombre si se conoce (producto dado de baja); si ya no existe, solo se puede decir cual es por su numero.
+                var which = p is null ? $"El producto {l.ProductId}" : $"\"{p.Name}\"";
+                return PlaceOrderResult.Fail($"{which} ya no está disponible. Quitalo del carrito y volvé a confirmar.");
+            }
 
         var order = new Order { UserId = userId, IdempotencyKey = key, BuyerName = BuyerInfo.Clean(buyerName) };
         order.SetDelivery(delivery);
@@ -116,6 +127,9 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
             order.Items.Add(new OrderItem { OrderId = order.Id, ProductId = p.Id, ProductName = p.Name, UnitPriceCents = p.PriceCents, Quantity = l.Quantity });
         }
         order.TotalCents = order.Items.Sum(i => i.UnitPriceCents * i.Quantity);   // precios congelados al comprar
+        // Los precios pudieron cambiar entre que el cliente armo el pedido y lo confirmo: se avisa antes de crear nada ni cobrar.
+        // Va despues de buscar la clave: un reintento de un pedido ya creado devuelve ese pedido, aunque el precio haya cambiado despues.
+        if (request?.ExpectedTotalCents is { } expected && expected != order.TotalCents) return PlaceOrderResult.PriceChange(order.TotalCents);
         order.RecordCreation(OrderActor.Cliente(order.BuyerName, userId));   // primera fila del historial de estados
 
         if (!await orders.TryAddAsync(order, ct))
@@ -126,6 +140,10 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         }
 
         if (options?.Mode == CheckoutMode.Async) return await PublishAsync(order, correlationId, ct);
+
+        // Desde aca el pedido existe y hay que llevarlo a un estado final aunque el cliente se desconecte: si se cancelara a mitad de
+        // camino quedaria cobrado sin confirmar (o con stock reservado). Los pasos siguientes ya no usan el token de la request.
+        ct = CancellationToken.None;
 
         // Paso 2 de la SAGA: reservar stock.
         var reserve = await ReserveAsync(order, lines, ct);
@@ -150,7 +168,10 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
                 order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoFallido, OrderActor.Checkout);
                 break;
             default:
+                // Sin respuesta de Pagos el cobro pudo haberse aplicado igual: se libera el stock y se pide la devolucion (idempotente,
+                // no devuelve si no hubo cobro), como la SAGA del worker. Si Pagos sigue caido el cobro queda para revisar a mano.
                 await ReleaseSafelyAsync(order.Id, ct);
+                await RefundSafelyAsync(order, ct);
                 order.TryTransition(OrderStatus.Rechazado, RejectionReason.PagoNoDisponible, OrderActor.Checkout);
                 break;
         }
@@ -252,6 +273,22 @@ public sealed class CheckoutService(IProductLookup products, IStockClient stock,
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError(ex, "No se pudo confirmar la reserva de stock del pedido {OrderId}", orderId);
+        }
+    }
+
+    /// Pide la devolucion del cobro de un pedido que se rechaza sin saber si Pagos llego a cobrarlo (idempotente: si no hubo cobro, no
+    /// devuelve nada). Si no se puede, queda registrado: el cobro se revisa a mano. Sin IPaymentRefunds registrado (pruebas) no hace nada.
+    private async Task RefundSafelyAsync(Order order, CancellationToken ct)
+    {
+        if (refunds is null) return;
+        try
+        {
+            if (await refunds.RefundAsync(order.Id, order.TotalCents, ct) == RefundOutcome.Unavailable)
+                logger.LogError("No se pudo confirmar ni devolver el cobro del pedido {OrderId} (Pagos no responde): revisar a mano", order.Id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Fallo la devolucion del cobro del pedido {OrderId}: revisar a mano", order.Id);
         }
     }
 

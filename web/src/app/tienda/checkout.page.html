@@ -61,7 +61,7 @@
           <p>Vas a comprar <strong>{{ cart.count() }}</strong> {{ cart.count() === 1 ? 'producto' : 'productos' }} por <strong>{{ cart.totalCents() | money }}</strong>.</p>
           <dl class="sum">
             <dt>Comprador</dt><dd>{{ auth.fullName() || auth.username() }}</dd>
-            <dt>Entrega</dt><dd>{{ label(form.controls.deliveryMethod.value) }}@if (isShipping) { : {{ form.controls.deliveryAddress.value.trim() }} }</dd>
+            <dt>Entrega</dt><dd>{{ label(form.controls.deliveryMethod.value) }}@if (isShipping) {: {{ form.controls.deliveryAddress.value.trim() }}}</dd>
             <dt>Teléfono</dt><dd>{{ form.controls.contactPhone.value.trim() }}</dd>
             <dt>Email</dt><dd>{{ form.controls.contactEmail.value.trim() }}</dd>
           </dl>

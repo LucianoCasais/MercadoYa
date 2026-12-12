@@ -430,8 +430,13 @@ public class CheckoutServiceTests
     {
         var svc = Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments());
 
-        Assert.False((await svc.PlaceAsync("user-1", "k1", Items((999, 1)), CancellationToken.None)).IsValid);
-        Assert.False((await svc.PlaceAsync("user-1", "k2", Items((3, 1)), CancellationToken.None)).IsValid);
+        var missing = await svc.PlaceAsync("user-1", "k1", Items((999, 1)), CancellationToken.None);
+        var inactive = await svc.PlaceAsync("user-1", "k2", Items((3, 1)), CancellationToken.None);
+
+        Assert.False(missing.IsValid);
+        Assert.False(inactive.IsValid);
+        Assert.Contains("999", missing.Error);                        // ya no existe: solo se conoce el numero
+        Assert.Contains("Producto dado de baja", inactive.Error);     // dado de baja: el aviso dice cual es por su nombre
     }
 
     [Fact]
@@ -540,4 +545,127 @@ public class CheckoutServiceTests
         Assert.Null(await checkout.GetAsync("user-2", placed.Order!.Id, CancellationToken.None));
         Assert.Null(await checkout.GetAsync("user-1", Guid.NewGuid(), CancellationToken.None));
     }
+
+    // ---- total esperado (precios que vio el cliente) ----
+    private static CreateOrderRequest WithExpected(CreateOrderRequest r, long? expected) => r with { ExpectedTotalCents = expected };
+
+    [Fact]
+    public async Task Si_el_total_que_vio_el_cliente_ya_no_coincide_no_se_crea_ni_cobra_nada()
+    {
+        var orders = new InMemoryOrders(); var stock = new ScriptedStock(); var pay = new ScriptedPayments();
+        // El cliente vio 4.000,00 (un precio viejo); hoy la yerba cuesta 4.800,00.
+        var r = await Build(orders, stock, pay).PlaceAsync("user-1", "key-1", WithExpected(Items((1, 1)), 400000), CancellationToken.None);
+
+        Assert.True(r.PriceChanged);
+        Assert.Equal(480000L, r.CurrentTotalCents);
+        Assert.Null(r.Order);
+        Assert.Empty(orders.Saved);
+        Assert.Equal(0, stock.Reserves);
+        Assert.Equal(0, pay.Charges);
+    }
+
+    [Fact]
+    public async Task Si_el_total_que_vio_el_cliente_coincide_la_compra_sigue_normal()
+    {
+        var r = await Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments())
+            .PlaceAsync("user-1", "key-1", WithExpected(Items((1, 2), (2, 1)), 480000L * 2 + 520000L), CancellationToken.None);
+
+        Assert.False(r.PriceChanged);
+        Assert.Equal("Confirmado", r.Order!.Status);
+    }
+
+    [Fact]
+    public async Task Sin_total_esperado_se_cobra_el_precio_actual_como_siempre()
+    {
+        var r = await Build(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments()).PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+        Assert.False(r.PriceChanged);
+        Assert.Equal(480000L, r.Order!.TotalCents);
+    }
+
+    [Fact]
+    public async Task Un_reintento_de_un_pedido_ya_creado_devuelve_ese_pedido_aunque_el_total_esperado_ya_no_coincida()
+    {
+        // El doble clic / reintento de red: el pedido ya existe, el precio pudo cambiar despues. No debe dar 409 ni duplicar.
+        var orders = new InMemoryOrders();
+        var svc = Build(orders, new ScriptedStock(), new ScriptedPayments());
+        await svc.PlaceAsync("user-1", "key-1", WithExpected(Items((1, 1)), 480000), CancellationToken.None);
+
+        var retry = await svc.PlaceAsync("user-1", "key-1", WithExpected(Items((1, 1)), 400000), CancellationToken.None);
+
+        Assert.False(retry.PriceChanged);
+        Assert.True(retry.Replayed);
+        Assert.Single(orders.Saved);
+    }
+
+    // ---- modo Sync: Pagos sin respuesta y cliente que se desconecta ----
+    private sealed class CountingRefunds(RefundOutcome outcome = RefundOutcome.Refunded, bool throws = false) : IPaymentRefunds
+    {
+        public int Calls { get; private set; }
+        public Task<RefundOutcome> RefundAsync(Guid orderId, long amountCents, CancellationToken ct)
+        {
+            Calls++;
+            if (throws) throw new HttpRequestException("pagos caido");
+            return Task.FromResult(outcome);
+        }
+    }
+
+    private static CheckoutService BuildWithRefunds(IOrderRepository orders, ScriptedStock stock, IPaymentGateway payments, IPaymentRefunds refunds) =>
+        new(new StubProducts(Yerba, Cafe, Baja), stock, payments, orders, NullLogger<CheckoutService>.Instance, refunds: refunds);
+
+    [Fact]
+    public async Task Si_Pagos_no_responde_se_libera_el_stock_y_se_pide_la_devolucion_por_si_el_cobro_se_aplico()
+    {
+        var stock = new ScriptedStock(); var refunds = new CountingRefunds();
+        var r = await BuildWithRefunds(new InMemoryOrders(), stock, new ScriptedPayments(PaymentOutcome.Unavailable), refunds)
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal("Rechazado", r.Order!.Status);
+        Assert.Equal("PagoNoDisponible", r.Order.Reason);
+        Assert.Equal(1, stock.Releases);
+        Assert.Equal(1, refunds.Calls);
+    }
+
+    [Fact]
+    public async Task Si_Pagos_no_responde_y_la_devolucion_tambien_falla_el_pedido_igual_queda_Rechazado()
+    {
+        var r = await BuildWithRefunds(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments(PaymentOutcome.Unavailable), new CountingRefunds(throws: true))
+            .PlaceAsync("user-1", "key-1", Items((1, 1)), CancellationToken.None);
+
+        Assert.Equal("Rechazado", r.Order!.Status);
+        Assert.Equal("PagoNoDisponible", r.Order.Reason);
+    }
+
+    [Fact]
+    public async Task Un_pago_rechazado_o_aprobado_no_pide_devolucion()
+    {
+        var refunds = new CountingRefunds();
+        await BuildWithRefunds(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments(PaymentOutcome.Rejected), refunds).PlaceAsync("user-1", "k1", Items((1, 1)), CancellationToken.None);
+        await BuildWithRefunds(new InMemoryOrders(), new ScriptedStock(), new ScriptedPayments(PaymentOutcome.Approved), refunds).PlaceAsync("user-1", "k2", Items((1, 1)), CancellationToken.None);
+        Assert.Equal(0, refunds.Calls);
+    }
+
+    private sealed class CancelOnChargePayments(CancellationTokenSource cts) : IPaymentGateway
+    {
+        public Task<PaymentResult> ChargeAsync(Guid orderId, long amountCents, CancellationToken ct)
+        {
+            cts.Cancel();   // el cliente corta la conexion mientras se cobra
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new PaymentResult(PaymentOutcome.Approved));
+        }
+    }
+
+    [Fact]
+    public async Task Si_el_cliente_se_desconecta_una_vez_creado_el_pedido_el_pedido_igual_llega_a_su_estado_final()
+    {
+        var orders = new InMemoryOrders(); var stock = new ScriptedStock();
+        using var cts = new CancellationTokenSource();
+        var r = await Build2(orders, stock, new CancelOnChargePayments(cts)).PlaceAsync("user-1", "key-1", Items((1, 1)), cts.Token);
+
+        Assert.Equal("Confirmado", r.Order!.Status);   // no queda Pendiente ni cobrado sin confirmar
+        Assert.Equal(OrderStatus.Confirmado, Assert.Single(orders.Saved).Status);
+        Assert.Equal(1, stock.Confirms);
+    }
+
+    private static CheckoutService Build2(IOrderRepository orders, ScriptedStock stock, IPaymentGateway payments) =>
+        new(new StubProducts(Yerba, Cafe, Baja), stock, payments, orders, NullLogger<CheckoutService>.Instance);
 }

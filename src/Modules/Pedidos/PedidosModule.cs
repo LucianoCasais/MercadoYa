@@ -43,7 +43,7 @@ public sealed class PedidosDbContext(DbContextOptions<PedidosDbContext> options)
 }
 
 /// Persistencia de pedidos con EF Core. La unicidad de (UserId, IdempotencyKey) la garantiza el indice unico de la BD.
-public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, IAdminOrderRepository, ISagaOrderStore, IPendingOrderStore
+public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, IAdminOrderRepository, ISagaOrderStore, IPendingOrderStore, IPendingStockReleaseStore
 {
     public Task<Order?> FindByKeyAsync(string userId, string idempotencyKey, CancellationToken ct) =>
         db.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.UserId == userId && o.IdempotencyKey == idempotencyKey, ct);
@@ -120,6 +120,18 @@ public sealed class EfOrderRepository(PedidosDbContext db) : IOrderRepository, I
         while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
         return ids;
     }
+
+    // ---- IPendingStockReleaseStore (worker: terminar las cancelaciones que quedaron con el stock sin liberar) ----
+    public async Task<IReadOnlyList<Guid>> ListPendingStockReleasesAsync(int limit, CancellationToken ct) =>
+        await db.Orders.AsNoTracking().Where(o => o.StockReleasePending).OrderBy(o => o.UpdatedAt).Select(o => o.Id).Take(limit).ToListAsync(ct);
+
+    /// Una sola sentencia condicional: con dos workers a la vez, uno ve "1 fila" y el otro 0. Liberar dos veces es inocuo (Inventario es
+    /// idempotente), asi que no hace falta reclamar el pedido antes de llamar a Inventario.
+    public async Task<bool> MarkStockReleasedAsync(Guid orderId, CancellationToken ct) =>
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE pedidos."Order" SET "StockReleasePending" = false
+            WHERE "Id" = {orderId} AND "StockReleasePending"
+            """, ct) == 1;
 
     // ---- IAdminOrderRepository (panel de admin: pedidos de cualquier usuario) ----
     public async Task<(IReadOnlyList<Order> Items, int Total)> ListAsync(OrderStatus? status, int page, int pageSize, CancellationToken ct)
@@ -199,6 +211,7 @@ public static class PedidosModule
          .AddScoped<AdminOrderService>()
          .AddScoped<ISagaOrderStore, EfOrderRepository>()
          .AddScoped<IPendingOrderStore, EfOrderRepository>()
+         .AddScoped<IPendingStockReleaseStore, EfOrderRepository>()
          .AddSingleton(PendingOrderPolicy.Default)   // el worker lo reemplaza con PendingOrderPolicy.From(config)
          .AddScoped<OrderSagaProcessor>()
          .AddScoped<IStockClient, FakeStockClient>()

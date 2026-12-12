@@ -108,6 +108,20 @@ public sealed class StockServiceTests(PostgresFixture pg)
         Assert.Equal(ReserveResult.InsufficientStock, await ReserveAsync(Guid.NewGuid(), (int.MaxValue, 1)));
     }
 
+    /// Solo la clave repetida significa "ya reservado". La cantidad 0 no llega desde la API (400): sirve para que la base rechace el alta de la
+    /// reserva por otro motivo (CHECK). Antes tambien eso se informaba como ya reservado.
+    [Fact]
+    public async Task Un_error_al_guardar_la_reserva_no_se_informa_como_ya_reservada()
+    {
+        var p = await pg.NewProductAsync(stock: 10);
+        var order = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => ReserveAsync(order, (p, 0)));
+
+        Assert.Equal(10, await pg.StockOfAsync(p));
+        Assert.Empty(await pg.ReservationsOfAsync(order));
+    }
+
     // ---- Liberacion (compensacion) ----
 
     [Fact]

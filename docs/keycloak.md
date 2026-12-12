@@ -34,7 +34,7 @@ Keycloak es el **servidor de identidad**: guarda los usuarios y sus contraseñas
 | Client | Tipo | Flujo | Para qué |
 |---|---|---|---|
 | `web` | Público (sin secreto: corre en el navegador) | Authorization Code + PKCE (S256). Redirect y logout solo a `http://localhost:3000/*` y `http://localhost:4200/*` | Login de la tienda y del panel |
-| `orders-worker` | Confidencial (con secreto) | Client credentials (cuenta de servicio, sin usuario) | Token del worker para reservar stock y cobrar |
+| `orders-worker` | Confidencial (con secreto) | Client credentials (cuenta de servicio, sin usuario) | Token de servicio del worker y de la api: reservar, confirmar y liberar stock, cobrar y devolver el cobro |
 | `mercadoya-api` | Bearer-only | — | Representa a la API: es el *audience* que llevan los tokens |
 
 Los clients `web` y `orders-worker` tienen un **mapper de audience** que agrega `mercadoya-api` al claim `aud`. Keycloak no lo agrega solo, y sin él la API rechazaría todos los tokens.
@@ -55,7 +55,7 @@ En la web:
   - Un `401` muestra el aviso "Tu sesión venció" con un botón para volver a ingresar.
   - Un `403` muestra la pantalla 403.
 
-### 4.2 Worker (client `orders-worker`)
+### 4.2 Worker y api (client `orders-worker`)
 
 `ServiceTokenProvider` hace `POST /realms/mercadoya/protocol/openid-connect/token` con `grant_type=client_credentials`, el client id y el secreto. El token trae `azp = orders-worker` y lo guarda en memoria hasta 30 s antes de que venza. Lo usan el worker y la api para:
 
@@ -80,7 +80,7 @@ Un error de configuración (secreto incorrecto: 401 `unauthorized_client`; `inva
 | Firma | Claves públicas del realm (JWKS), descargadas de la URL interna `Keycloak:Authority` = `http://keycloak:8080/realms/mercadoya` | 401 |
 | Emisor (`iss`) | `Keycloak:Issuer` = `http://localhost:8081/realms/mercadoya` | 401 |
 | Audiencia (`aud`) | `Keycloak:Audience` = `mercadoya-api` | 401 |
-| Vencimiento (`exp`) | 5 minutos desde que se emitió | 401 |
+| Vencimiento (`exp`) | 5 minutos desde que se emitió, con 30 s de tolerancia por diferencias de reloj (`ClockSkew`; el valor por defecto de .NET son 5 minutos, que duplicaban la vida del token) | 401 |
 
 Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. Después, cada endpoint pide su policy:
 
@@ -91,7 +91,7 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | `Worker` | claim `azp = orders-worker` | `/internal/v1/stock/**` y el gRPC de payments |
 
 - **Pedidos:** el `userId` sale del claim `sub` del token, nunca del cuerpo de la request. Un cliente solo ve sus pedidos: el de otro responde 404, no 403, para no revelar que existe.
-- **Endpoints públicos:** solo las lecturas del catálogo (`GET /api/v1/products`, `/products/{id}`, `/categories`) y los health checks.
+- **Endpoints públicos:** solo las lecturas del catálogo (`GET /api/v1/products`, `/products/{id}`, `/categories`), los health checks y la documentación (`/swagger`: describe la API, pero llamar a un endpoint protegido sigue pidiendo el token).
 
 **Por qué el issuer está fijo** (`KC_HOSTNAME`): el navegador ve a Keycloak como `localhost:8081` y los contenedores como `keycloak:8080`. Si el issuer dependiera de cómo se llama a Keycloak, un token pedido desde el navegador no coincidiría con lo que esperan los servicios. Por eso:
 
@@ -105,7 +105,7 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | Entrar a la consola | <http://localhost:8081> → `admin` / `admin_dev` → realm **mercadoya** (selector arriba a la izquierda) |
 | Crear otro administrador | Users → *Create user* (email como usuario) → Credentials → *Set password* (sin "Temporary") → Role mapping → *Assign role* → `admin` |
 | Ver un token por dentro | Pegarlo en <https://jwt.io> o decodificar la parte del medio (base64). Claims útiles: `sub`, `azp`, `aud`, `realm_access.roles`, `preferred_username`, `email`, `exp` |
-| Cambiar el secreto del worker | Cambiarlo en `infra/keycloak/mercadoya-realm.json` (client `orders-worker`) **y** en `ORDERS_WORKER_SECRET` del `.env` (lo leen la api y el worker; con `dotnet run`, en sus `Properties/launchSettings.json`). En Postman, actualizar también la variable `workerSecret` del entorno. Después: `docker compose down -v && docker compose up -d --build`, porque el realm solo se importa con la base vacía |
+| Cambiar el secreto del worker | Cambiarlo en `infra/keycloak/mercadoya-realm.json` (client `orders-worker`) **y** en `ORDERS_WORKER_SECRET` del `.env` (lo leen la api y el worker; con `dotnet run`, en sus `Properties/launchSettings.json`). En Postman, actualizar también la variable `workerSecret` del entorno. Después: `docker compose down -v` y `docker compose up -d --build`, porque el realm solo se importa con la base vacía |
 | Cambiar la configuración del realm | Editar `mercadoya-realm.json` y reiniciar desde cero (igual que arriba). Lo que se cambie en la consola se guarda en la base y se pierde con `down -v` |
 | Correr la web en otro puerto | Agregar el origen a `redirectUris`, `webOrigins` y `post.logout.redirect.uris` del client `web` |
 
@@ -118,11 +118,11 @@ Los roles llegan en `realm_access.roles` y se copian a claims de rol de .NET. De
 | "Invalid parameter: redirect_uri" en el login | La web corre en un puerto que el client `web` no tiene registrado | Ver "Correr la web en otro puerto" |
 | El worker no puede reservar ni cobrar y los pedidos terminan `StockNoDisponible` o `PagoNoDisponible` | Keycloak caído o secreto del worker distinto del del realm | Revisar `docker compose logs worker`. "Keycloak rechazo el token de servicio… 401 unauthorized_client" es el secreto: que `ORDERS_WORKER_SECRET` coincida con el realm. "Keycloak no entrego el token… en 3 intentos" es Keycloak caído o sin acceso a su base |
 | La api o el worker no arrancan: `Falta Keycloak:ClientSecret` | Les falta el secreto: el código no trae uno por defecto | En Docker, revisar `Keycloak__ClientSecret` en `docker-compose.yml`. Con `dotnet run`, no usar `--no-launch-profile` (el perfil de `launchSettings.json` trae el secreto) o pasar la variable `Keycloak__ClientSecret` |
-| Cambios del realm que no se aplican | El realm solo se importa la primera vez (con el volumen vacío) | `docker compose down -v && docker compose up -d --build` |
-| El login sale en inglés | La base de Keycloak se creó antes del 30/11, cuando el realm no tenía el idioma configurado | `docker compose down -v && docker compose up -d --build`. Para no borrar los datos: consola → realm **mercadoya** → *Realm settings* → *Localization* → activar *Internationalization*, dejar solo `es` y elegirlo como idioma por defecto |
+| Cambios del realm que no se aplican | El realm solo se importa la primera vez (con el volumen vacío) | `docker compose down -v` y `docker compose up -d --build` (borra los datos) |
+| El login sale en inglés | La base de Keycloak se creó antes del 30/11, cuando el realm no tenía el idioma configurado | `docker compose down -v` y `docker compose up -d --build`. Para no borrar los datos: consola → realm **mercadoya** → *Realm settings* → *Localization* → activar *Internationalization*, dejar solo `es` y elegirlo como idioma por defecto |
 
 ## 7. Cómo se verificó
 
-- `SecurityTests` (`dotnet test`) recorre todos los endpoints con cada rol y con tokens inválidos: vencido, de otra audiencia, de otro emisor y con otra firma.
+- `SecurityTests` (`dotnet test`) recorre todos los endpoints con cada rol y con tokens inválidos: vencido (hace 1 minuto), de otra audiencia, de otro emisor y con otra firma. `PaymentsGrpcTests` prueba lo mismo en payments.
 - Idioma (30/11): con el realm importado en un Keycloak 26.0 limpio, la página de login pedida con `Accept-Language: en-US` responde `lang="es"`, "Inicia sesión en MercadoYa", "Contraseña", "Iniciar sesión" y "Regístrate", y una contraseña incorrecta muestra "Usuario o contraseña incorrectos.".
-- `tests/e2e/verificar_permisos.py` hace lo mismo contra el sistema levantado. Lee los endpoints del Swagger y prueba sin token, con token falsificado, como cliente, como worker y como admin. Resultado del 03/12: 11 de 11 endpoints de admin restringidos. Ver [`verificacion.md`](./verificacion.md), sección 1.2.
+- `tests/e2e/verificar_permisos.py` hace lo mismo contra el sistema levantado. Lee los endpoints del Swagger y prueba sin token, con token falsificado, como cliente, como worker y como admin. Última corrida, 08/12: 11 de 11 endpoints de admin restringidos. Ver [`verificacion.md`](./verificacion.md), sección 1.2.

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace MercadoYa.Modules.Inventario;
 
@@ -128,7 +129,9 @@ public sealed class StockService(InventarioDbContext db, ICatalogChangeNotifier?
             catalog?.CatalogChanged();
             return ReserveResult.Reserved;
         }
-        catch (DbUpdateException)   // reserva concurrente del mismo pedido (PK OrderId+ProductId): ya estaba reservado
+        // Reserva concurrente del mismo pedido (PK OrderId+ProductId): ya estaba reservado. Solo la clave repetida significa eso; cualquier
+        // otro error al guardar tiene que fallar: informarlo como ya reservado dejaria cobrar un pedido sin stock descontado.
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             return ReserveResult.AlreadyReserved;
         }

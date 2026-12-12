@@ -63,7 +63,7 @@
       <div class="total">{{ o.totalCents | money }}</div>
       <h4>Entrega y contacto</h4>
       <p class="muted">
-        {{ label(o.deliveryMethod) }}@if (o.deliveryMethod === 'Envio' && o.deliveryAddress) { : {{ o.deliveryAddress }} }<br />
+        {{ label(o.deliveryMethod) }}@if (o.deliveryMethod === 'Envio' && o.deliveryAddress) {: {{ o.deliveryAddress }}}<br />
         Tel. {{ o.contactPhone }} · {{ o.contactEmail }}
       </p>
       <a class="btn w" routerLink="/tienda">Volver al catálogo</a>

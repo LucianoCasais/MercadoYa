@@ -2,7 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 
 /**
- * Estado de la navegacion que comparten el encabezado, el catalogo: la ruta actual y la busqueda
+ * Estado de la navegacion que comparten el encabezado y el catalogo: la ruta actual y la busqueda
  * (?q=). La URL es la unica fuente de verdad; este servicio solo la expone como signals.
  */
 @Injectable({ providedIn: 'root' })

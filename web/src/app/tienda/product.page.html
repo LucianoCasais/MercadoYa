@@ -28,7 +28,7 @@
     <div>
       <h1>{{ p.name }}</h1>
       <div class="big">{{ p.priceCents | money }}</div>
-      <p class="price">{{ p.stock > 0 ? 'Stock disponible: ' + p.stock + ' unidades' : 'Sin stock' }}</p>
+      <p class="price">{{ p.stock > 0 ? 'Stock disponible: ' + p.stock + (p.stock === 1 ? ' unidad' : ' unidades') : 'Sin stock' }}</p>
       @if (p.description) {
         <p>{{ p.description }}</p>
       }

@@ -138,4 +138,27 @@ public sealed class CheckoutApiTests : IDisposable
         Assert.Equal(4, await _pg.StockOfAsync(productId));   // 5 - 1: el stock se descuenta una sola vez
         Assert.Equal(1, (await _pg.MovementsOfAsync(productId)).Count(m => m.Reason == "Venta"));
     }
+
+    [Fact]
+    public async Task Si_el_precio_cambio_desde_que_el_cliente_lo_vio_responde_409_con_el_total_actual_y_no_crea_el_pedido()
+    {
+        var productId = await _pg.NewProductAsync(stock: 5);   // cuesta 1.000,00 (100000 centavos)
+        var key = Guid.NewGuid().ToString("N");
+        var http = _api.Client(_api.Token("web", "cliente"));
+
+        var r = await http.SendAsync(Post(key, new
+        {
+            items = new[] { new { productId, quantity = 2 } },
+            deliveryMethod = "Retiro", contactPhone = OrderSamples.Phone, contactEmail = OrderSamples.Email,
+            expectedTotalCents = 150000,   // el cliente vio 750,00 por unidad
+        }));
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        var problem = await r.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("PriceChanged", problem.GetProperty("code").GetString());
+        Assert.Equal(200000, problem.GetProperty("currentTotalCents").GetInt64());
+        await using var db = NewDb();
+        Assert.Equal(0, await db.Orders.CountAsync(o => o.IdempotencyKey == key));
+        Assert.Equal(5, await _pg.StockOfAsync(productId));   // no se reservo nada
+    }
 }

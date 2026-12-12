@@ -1,11 +1,11 @@
 # MercadoYa — Cobro y devolución por gRPC (payments)
 
-> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) la llaman la cancelación del admin desde la `api` y la SAGA del worker cuando compensa: pedido vencido, rechazo por `PagoNoDisponible` y cobro de un pedido que otro ya había rechazado (sección 4).
+> **Estado:** implementado. Contrato: [`contracts/payments.proto`](../contracts/payments.proto). La devolución (`RefundOrder`) la llaman la cancelación del admin desde la `api` y la SAGA del worker cuando compensa: pedido vencido, rechazo por `PagoNoDisponible` y cobro de un pedido que otro ya había rechazado (sección 4). En el modo de respaldo `Sync`, el checkout de la `api` también cobra y, si payments no responde, pide la devolución.
 > **Documentos relacionados:** [`secuencia-checkout-saga.md`](./secuencia-checkout-saga.md) (dónde está el cobro dentro de la SAGA) · [`keycloak.md`](./keycloak.md) (token de servicio) · [`pruebas-de-fallo.md`](./pruebas-de-fallo.md) (Payments caído)
 
 ## 1. Diagrama
 
-![Cobro por gRPC entre el worker y payments](./grpc-pagos.svg)
+![Cobro y devolución por gRPC: el worker y la api llaman a payments](./grpc-pagos.svg)
 
 ## 2. Por qué gRPC
 
@@ -70,8 +70,8 @@ Los demás errores (`INVALID_ARGUMENT`, `UNAVAILABLE`, `UNAUTHENTICATED`, `PERMI
 
 | Operación | Puerto | Cadena | Quién la usa |
 |---|---|---|---|
-| Cobro | `IPaymentGateway` | `ResilientPaymentGateway` (Polly) → `GrpcPaymentGateway` → canal gRPC | La SAGA del worker (`OrderSagaProcessor`) |
-| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`) y la SAGA del worker: pedido vencido, rechazo por `PagoNoDisponible` (por si el cobro se aplicó y la respuesta no llegó) y el worker que cobró un pedido que otro ya había rechazado |
+| Cobro | `IPaymentGateway` | `ResilientPaymentGateway` (Polly) → `GrpcPaymentGateway` → canal gRPC | La SAGA del worker (`OrderSagaProcessor`) y, en modo `Sync`, el checkout de la `api` (`CheckoutService`) |
+| Devolución | `IPaymentRefunds` | `ResilientPaymentRefunds` (Polly) → `GrpcPaymentGateway` → canal gRPC | La cancelación del admin (en la `api`) y la SAGA del worker: pedido vencido, rechazo por `PagoNoDisponible` (por si el cobro se aplicó y la respuesta no llegó) y el worker que cobró un pedido que otro ya había rechazado. En modo `Sync`, también el checkout de la `api` cuando payments no responde al cobro |
 
 La devolución tiene su propio puerto porque no es parte de la compra: así los dobles de prueba del cobro no cambian. `GrpcPaymentGateway` implementa los dos.
 
@@ -99,7 +99,7 @@ La devolución tiene su propio puerto porque no es parte de la compra: así los 
 | Paso | Componente | Qué hace |
 |---|---|---|
 | 1 | Kestrel | gRPC sobre HTTP/2 en `:5003` (local) u `:8081` (Docker). Los health checks van por HTTP/1.1 en otro puerto: `:5004` local, `:8080` en Docker |
-| 2 | Autenticación JWT (`AddKeycloakAuth`) | Valida firma, issuer y audience. La policy `Worker` exige `azp = orders-worker`: un usuario, aunque sea admin, recibe `PERMISSION_DENIED` |
+| 2 | Autenticación JWT (`AddKeycloakAuth`) | Valida firma, issuer, audience y vencimiento. La policy `Worker` exige `azp = orders-worker`: un usuario, aunque sea admin, recibe `PERMISSION_DENIED` |
 | 3 | `PaymentsService` | En las dos operaciones valida que `order_id` sea un GUID y que `amount_cents > 0` (si no, `INVALID_ARGUMENT`). Traduce los errores a códigos gRPC: base caída → `UNAVAILABLE`; otro importe → `FAILED_PRECONDITION` |
 | 4 | `PaymentProcessor` | Cobra y devuelve de forma **idempotente por pedido**, como se explica abajo |
 | 5 | Base `payments` | Tabla `PaymentRecord` con `OrderId` único. Es la base propia del servicio (*base de datos por servicio*): nadie más la lee |

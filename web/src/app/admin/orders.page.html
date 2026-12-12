@@ -134,7 +134,7 @@
   </div>
   <div class="pager">
     <button class="btn o sm" type="button" [disabled]="page() <= 1" (click)="go(-1)">Anterior</button>
-    Página {{ page() }} de {{ pages }} · {{ result()!.total }} pedidos
+    Página {{ page() }} de {{ pages }} · {{ result()!.total }} {{ result()!.total === 1 ? 'pedido' : 'pedidos' }}
     <button class="btn o sm" type="button" [disabled]="page() >= pages" (click)="go(1)">Siguiente</button>
   </div>
 }

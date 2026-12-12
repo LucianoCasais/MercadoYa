@@ -126,7 +126,7 @@ public sealed class SecurityTests(PostgresFixture pg, ITestOutputHelper output) 
         using var otro = new ApiHost(pg.ConnectionString);   // otra clave de firma
         var token = caso switch
         {
-            "vencido" => _api.RawToken("web", ["admin"], expiresInMinutes: -10),
+            "vencido" => _api.RawToken("web", ["admin"], expiresInMinutes: -1),   // hace 1 minuto: la tolerancia es de 30 s (AddKeycloakAuth)
             "otra-audiencia" => _api.RawToken("web", ["admin"], audience: "otra-api"),
             "otro-emisor" => _api.RawToken("web", ["admin"], issuer: "http://evil.example/realms/mercadoya"),
             "otra-firma" => otro.Token("web", "admin"),

@@ -77,17 +77,19 @@ Al hacer clic en el nombre de un producto se abre su detalle: precio, descripci�
 
 ### 3.4 Comprar: el checkout en 5 pasos
 
-La barra de avance muestra: **Revisar carrito → Datos del comprador y de entrega → Pago simulado → Confirmar → Seguimiento**. El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
+La barra de avance muestra: **Revisar carrito → Datos del comprador → Pago simulado → Confirmar → Seguimiento** (el paso 2, además del nombre, pide los datos de entrega). El primer paso es el carrito (3.3); el checkout empieza en el paso 2.
 
 | Paso | Qué hacer |
 |---|---|
 | 1. Revisar carrito | Es la pantalla del carrito (3.3): comprobar productos, cantidades y total, y apretar **Continuar** |
 | 2. Datos del comprador y de entrega | Se muestran tu nombre y usuario. Hay que completar: **forma de entrega** (*Retiro en el local* o *Envío a domicilio*), la **dirección de entrega** (solo si elegís envío: de 5 a 200 caracteres), un **teléfono de contacto** (de 8 a 15 dígitos; se admiten espacios, guiones, paréntesis y un + inicial) y un **email de contacto** (se propone el de tu cuenta, pero lo podés cambiar). Los campos con error se marcan en rojo con el motivo y **Siguiente** no avanza hasta corregirlos. Si el pedido es rechazado y volvés al carrito para reintentarlo, los datos que cargaste siguen ahí, incluso si cambiás de productos; se pierden si vaciás el carrito o recargás la página |
 | 3. Pago | "Pago simulado. No se cobra dinero real ni se piden datos de tarjeta." |
-| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra** |
+| 4. Confirmá tu compra | Resumen: "Vas a comprar N productos por $ …" con la forma de entrega, la dirección (si hay), el teléfono y el email. Apretá **Confirmar compra**. Si algún precio cambió desde que armaste el carrito, no se cobra nada: el resumen se actualiza con el total nuevo, se te avisa y confirmás de nuevo. Si quedó menos stock del que tenías en el carrito, la cantidad se ajusta y también se te avisa ("Queda 1 unidad de …: ajustamos la cantidad") |
 | 5. Seguimiento | Se abre solo con el estado del pedido (ver 3.5) |
 
 Se puede ir hacia atrás en cualquier paso con **Atrás** (desde el paso 2 vuelve al carrito). Mientras el pedido se envía, el botón dice "Procesando…" y queda deshabilitado, así que un doble clic no genera dos compras.
+
+![Datos del comprador y de entrega (paso 2)](img/manual/04a-checkout-datos.png)
 
 ![Confirmar la compra](img/manual/04-checkout.png)
 
@@ -122,6 +124,7 @@ La pantalla también muestra el detalle (productos, precios, cantidades y total)
 | "El servicio de pagos no está disponible en este momento." | El servicio de pagos no responde | Probar de nuevo en unos minutos |
 | "No pudimos verificar el stock. Probá de nuevo en unos minutos." | El servicio de stock no respondió | Probar de nuevo en unos minutos |
 | "No pudimos procesar el pedido en este momento. Probá de nuevo." | El sistema de mensajería no estaba disponible al crear el pedido | Probar de nuevo |
+| "El pedido tardó demasiado en procesarse y venció. Si se había cobrado, el cobro se devolvió. Probá de nuevo." | Pasaron más de 15 minutos sin que el sistema lo resolviera (por ejemplo, estuvo detenido); al vencer se devuelve el cobro y el stock | Comprar de nuevo: es una compra nueva |
 
 ![Pedido rechazado](img/manual/06-pedido-rechazado.png)
 
@@ -196,7 +199,7 @@ La lista muestra el pedido (los primeros 8 caracteres de su identificador), el c
 - **Ver detalle:** muestra el identificador completo, la última actualización, los productos con precios y cantidades y, si fue rechazado, el motivo ("Rechazado: Sin stock suficiente", "Pago rechazado", etc.). Debajo de los productos está **Entrega y contacto** (forma de entrega, dirección si es envío, teléfono y email que dejó el cliente; la lista también muestra la forma de entrega de cada pedido) y después el **Historial de estados**: una fila por cada cambio del pedido, con la fecha y hora, el cambio ("Pendiente → Confirmado"; el primero es "Alta del pedido"), el motivo (si fue un rechazo, la causa; si un administrador canceló, lo que escribió) y **quién** lo hizo: el cliente, un administrador (con su nombre) o el sistema (`SAGA (worker)` o `Checkout (API)`). Si cancelás o marcás un pedido como entregado, tu cambio aparece en el historial con tu nombre; si pasás el cursor sobre el nombre se ve el identificador de usuario.
 - **Cambiar el estado:** solo los pedidos **Confirmados** tienen botones de acción:
   - **Marcar entregado:** el pedido pasa a Entregado.
-  - **Cancelar:** abre un formulario donde **hay que escribir el motivo** (de 3 a 200 caracteres; el botón **Confirmar cancelación** no se habilita antes). Al confirmar, el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**; el motivo queda en el historial. No se puede deshacer. Si el servicio de pagos o el de stock no responden, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces.
+  - **Cancelar:** abre un formulario donde **hay que escribir el motivo** (de 3 a 200 caracteres; el botón **Confirmar cancelación** no se habilita antes). Al confirmar, el pedido pasa a Cancelado, **se devuelve el cobro** y **se libera el stock reservado**; el motivo queda en el historial. No se puede deshacer. Si el servicio de pagos no responde, el pedido sigue Confirmado y aparece un aviso: esperá un momento y volvé a intentar, sin riesgo de devolver dos veces. Si el que no responde es el de stock, la cancelación tarda unos segundos pero se hace igual: el pedido queda Cancelado con el cobro devuelto y el sistema libera el stock solo, apenas el servicio vuelve a responder (lo revisa cada minuto). No hace falta reintentar.
   - **Si otra persona lo cambió antes:** si otro administrador ya entregó o canceló el mismo pedido, aparece un aviso (el pedido ya cambió de estado), la lista se actualiza y no se devuelve nada dos veces. Si el aviso dice que el pedido está en uso, esperá unos segundos y volvé a intentar.
 
 Los pedidos **Pendientes** todavía los está procesando el sistema y no se pueden modificar (tampoco cancelar): se resuelven solos en segundos y, si el administrador los tocara a la vez que el sistema, los dos podrían pisarse. Si queda sin resolverse, el sistema lo vuelve a intentar solo a los 2 minutos y, si pasan 15 minutos, lo rechaza con el motivo "Venció sin procesarse (más de 15 minutos)": se devuelve el cobro si lo hubo y se libera el stock. Si ves uno por mucho tiempo, consultá a soporte técnico (ver [`mensajeria.md`](mensajeria.md#8-la-cola-de-mensajes-muertos-ordersdead)).
@@ -233,4 +236,4 @@ Los pedidos **Pendientes** todavía los está procesando el sistema y no se pued
 
 **¿Dónde veo mis pedidos anteriores?** La tienda no tiene un historial de pedidos del cliente (queda fuera del alcance del proyecto). Cada pedido se consulta desde su enlace directo.
 
-**Soy administrador y cancelé un pedido. ¿El stock vuelve?** Sí: al cancelar se devuelve el cobro, se libera el stock reservado y el catálogo se actualiza.
+**Soy administrador y cancelé un pedido. ¿El stock vuelve?** Sí: al cancelar se devuelve el cobro, se libera el stock reservado y el catálogo se actualiza. Si en ese momento el servicio de stock no respondía, el pedido queda Cancelado igual y el stock vuelve solo cuando el servicio responde de nuevo (el sistema lo revisa cada minuto).

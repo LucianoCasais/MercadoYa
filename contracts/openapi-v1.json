@@ -186,6 +186,11 @@
             "nullable": true,
             "type": "string"
           },
+          "expectedTotalCents": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OrderLineRequest"
@@ -841,7 +846,7 @@
     },
     "/api/v1/admin/orders/{id}/status": {
       "patch": {
-        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado`. Cancelar exige `note` (el motivo), devuelve el cobro y libera el stock reservado; toda `note` que se mande, al cancelar o al entregar, debe tener de 3 a 200 caracteres (si no, responde 400 y no se toca nada); si Pagos o el stock no responden, el pedido sigue Confirmado y responde 503 para reintentar. El cambio se hace con el pedido bloqueado: si dos personas lo cambian a la vez, la segunda recibe 409 (el pedido ya cambió de estado, o sigue en uso por otro cambio). Cualquier otro cambio también responde 409. El historial guarda quién lo hizo (nombre e id de su token) y el motivo.\n\n**Acceso:** solo el rol `admin`.",
+        "description": "Solo desde Confirmado: pasa a `Entregado` o `Cancelado`. Cancelar exige `note` (el motivo), devuelve el cobro y libera el stock reservado; toda `note` que se mande, al cancelar o al entregar, debe tener de 3 a 200 caracteres (si no, responde 400 y no se toca nada); si Pagos no responde, el pedido sigue Confirmado y responde 503 para reintentar. Si el cobro ya se devolvió y es Inventario el que no responde, el pedido queda Cancelado igual y el worker libera el stock apenas Inventario vuelva (no hace falta reintentar). El cambio se hace con el pedido bloqueado: si dos personas lo cambian a la vez, la segunda recibe 409 (el pedido ya cambió de estado, o sigue en uso por otro cambio). Cualquier otro cambio también responde 409. El historial guarda quién lo hizo (nombre e id de su token) y el motivo.\n\n**Acceso:** solo el rol `admin`.",
         "parameters": [
           {
             "in": "path",
@@ -1409,7 +1414,7 @@
     },
     "/api/v1/orders": {
       "post": {
-        "description": "Crea el pedido con los precios actuales y lo deja Pendiente. El cuerpo lleva hasta 50 líneas de producto y cantidad (hasta 99 por producto) y los datos de entrega: `deliveryMethod` (`Retiro` en el local o `Envio` a domicilio), `deliveryAddress` (obligatoria solo con `Envio`: 5 a 200 caracteres; con `Retiro` se ignora), `contactPhone` (8 a 15 dígitos) y `contactEmail`, siempre obligatorios; si falta alguno o es inválido responde 400. 202: el pedido se aceptó y lo resuelve el worker; el resultado se consulta con `GET /orders/{id}`. 200: el pedido ya existía (reintento con el mismo `Idempotency-Key` y el mismo contenido: no se duplica). 409: ese `Idempotency-Key` ya se usó para un pedido con otro contenido (hay que usar una clave nueva). 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).\n\n**Acceso:** solo el rol `cliente`.",
+        "description": "Crea el pedido con los precios actuales y lo deja Pendiente. El cuerpo lleva hasta 50 líneas de producto y cantidad (hasta 99 por producto) y los datos de entrega: `deliveryMethod` (`Retiro` en el local o `Envio` a domicilio), `deliveryAddress` (obligatoria solo con `Envio`: 5 a 200 caracteres; con `Retiro` se ignora), `contactPhone` (8 a 15 dígitos) y `contactEmail`, siempre obligatorios; si falta alguno o es inválido responde 400. 202: el pedido se aceptó y lo resuelve el worker; el resultado se consulta con `GET /orders/{id}`. 200: el pedido ya existía (reintento con el mismo `Idempotency-Key` y el mismo contenido: no se duplica). 409: ese `Idempotency-Key` ya se usó para un pedido con otro contenido (hay que usar una clave nueva), o bien `expectedTotalCents` (el total que vio el cliente, opcional) ya no coincide con los precios actuales: en ese caso no se crea nada y la respuesta trae `code: PriceChanged` y `currentTotalCents`. 503: no se pudo enviar el pedido a procesar (el pedido queda Rechazado).\n\n**Acceso:** solo el rol `cliente`.",
         "parameters": [
           {
             "description": "Clave que identifica esta compra (hasta 100 caracteres, por ejemplo un GUID). Repetir la request con la misma clave devuelve el mismo pedido y no lo duplica.",

@@ -15,7 +15,8 @@ Un solo servidor PostgreSQL 16 (contenedor `postgres`) con tres bases:
 | `payments` | `public` | `PaymentRecord` | Pagos | `payments` |
 | `keycloak` | Los de Keycloak | Las crea y las maneja Keycloak | Seguridad | `keycloak` |
 
-- **Cada módulo lee y escribe solo sus tablas.** Entre módulos no hay claves foráneas: Pedidos guarda el `ProductId` y pide el stock por la API interna (`/internal/v1/stock/**`), e Inventario guarda el `OrderId` sin referencia a `pedidos`. Así un módulo se puede separar sin desarmar la base.
+- **Catálogo e Inventario, Pedidos y Pagos no se leen las tablas ni tienen claves foráneas entre sí.** Pedidos guarda el `ProductId`, pide los precios por una interfaz (`IProductLookup`) y el stock por la API interna (`/internal/v1/stock/**`), e Inventario guarda el `OrderId` sin referencia a `pedidos`. Así Pedidos y Pagos se pueden separar sin desarmar la base.
+- **Catálogo e Inventario comparten el esquema `catalogo`**, porque el stock es una columna de `Product`: Inventario la actualiza al reservar, devolver y ajustar, y Catálogo guarda el movimiento `Inicial` al dar de alta un producto, en la misma transacción. Cada uno tiene su `DbContext` y las claves foráneas a `Product` impiden movimientos o reservas de un producto que no existe.
 - **Pagos tiene base propia** (*base de datos por servicio*): nadie más la lee. Hace de pasarela de pago externa ([`alcance-y-justificacion.md`](./alcance-y-justificacion.md), sección 2).
 - **Un solo usuario de base, `mercadoya`**, para todos los servicios, con la contraseña `POSTGRES_PASSWORD` del `.env` ([`revision-secretos.md`](./revision-secretos.md)). Es una simplificación de desarrollo: en producción cada servicio tendría su propio usuario, con permisos solo sobre su esquema o su base.
 
@@ -61,7 +62,7 @@ PostgreSQL pasa a minúsculas todo nombre escrito sin comillas. Con nombres en P
 
 - **Con nombre propio**, las que abarcan varias columnas y tienen que explicarse solas: `ux_category_id_level`, `fk_category_parent`, `ck_category_level` y `ux_category_parent_name`.
 - **Las demás llevan el nombre que pone PostgreSQL.** En una restricción de una sola columna ese nombre ya dice la tabla y la columna: si falla `Product_Stock_check`, el problema es el stock del producto.
-- **Limitación conocida:** los `CHECK` de varias columnas sin nombre propio quedan numerados (`StockMovement_check`, `StockMovement_check1`, `Order_check`, `Order_check1`, `OrderStatusHistory_check` a `OrderStatusHistory_check3`). El error dice la tabla, pero no cuál de las reglas falló; la definición de cada uno se ve con `\d catalogo."StockMovement"`. Conviene darles nombre (`ck_<tabla>_<regla>`) en el próximo cambio de esquema.
+- **Limitación conocida:** los `CHECK` de varias columnas sin nombre propio quedan numerados (`StockMovement_check`, `StockMovement_check1`, `Order_check`, `Order_check1`, `OrderStatusHistory_check` a `OrderStatusHistory_check3`, `PaymentRecord_check` y `PaymentRecord_check1`). El error dice la tabla, pero no cuál de las reglas falló; la definición de cada uno se ve con `\d catalogo."StockMovement"`. Conviene darles nombre (`ck_<tabla>_<regla>`) en el próximo cambio de esquema.
 
 ## 4. SQL a mano
 

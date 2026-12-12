@@ -121,7 +121,9 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       keycloak: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
+      # La API espera a RabbitMQ, pero si no logra arrancar levanta igual: catálogo, panel y compras con CHECKOUT_MODE=Sync.
+      # `required` necesita Docker Compose 2.20 o posterior.
+      rabbitmq: { condition: service_healthy, required: false }
 
   worker:
     build: { context: ., dockerfile: Dockerfile.dotnet, args: { PROJECT: MercadoYa.Worker } }

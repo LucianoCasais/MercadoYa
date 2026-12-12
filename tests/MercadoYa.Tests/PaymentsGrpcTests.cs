@@ -94,8 +94,8 @@ public sealed class PaymentsGrpcTests(PaymentsDbFixture pg) : IDisposable
         Assert.Equal(StatusCode.PermissionDenied, await FailsWith(_host.Token(azp: "web"), Guid.NewGuid().ToString(), 1000));
 
     [Fact]
-    public async Task Token_vencido_responde_Unauthenticated() =>
-        Assert.Equal(StatusCode.Unauthenticated, await FailsWith(_host.Token("orders-worker", expiresInMinutes: -10), Guid.NewGuid().ToString(), 1000));
+    public async Task Token_vencido_responde_Unauthenticated() =>   // hace 1 minuto: la tolerancia es de 30 s (AddKeycloakAuth)
+        Assert.Equal(StatusCode.Unauthenticated, await FailsWith(_host.Token("orders-worker", expiresInMinutes: -1), Guid.NewGuid().ToString(), 1000));
 
     [Fact]
     public async Task Token_para_otra_audiencia_responde_Unauthenticated() =>

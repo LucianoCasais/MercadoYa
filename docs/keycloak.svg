@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', Arial, sans-serif">
 <title id="t">MercadoYa: autenticación y autorización con Keycloak</title>
-<desc id="d">El navegador consulta la sesión en un iframe oculto y, para iniciar sesión, usa Authorization Code con PKCE del client público web. El worker obtiene un token del client confidencial orders-worker con client credentials. La api y payments validan cada token: firma con las claves del realm, issuer http://localhost:8081/realms/mercadoya, audience mercadoya-api y el rol o el azp que pide cada endpoint.</desc>
+<desc id="d">El navegador consulta la sesión en un iframe oculto y, para iniciar sesión, usa Authorization Code con PKCE del client público web. El worker y la api obtienen un token del client confidencial orders-worker con client credentials para reservar, confirmar y liberar stock, cobrar y devolver el cobro. La api y payments validan cada token: firma con las claves del realm, issuer http://localhost:8081/realms/mercadoya, audience mercadoya-api y el rol o el azp que pide cada endpoint.</desc>
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
 <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2b5ca8"/></marker>
@@ -47,15 +47,15 @@
 <polyline points="350,139 418,139" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
 <polyline points="350,221 418,180" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
 <rect x="874" y="76" width="350" height="200" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
-<text x="886" y="95" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">worker (2 réplicas)</text>
+<text x="886" y="95" font-size="12" font-weight="700" fill="#5b5b55" text-anchor="start">worker (2 réplicas) y api</text>
 <rect x="890" y="104" width="318" height="72" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
 <text x="1049.0" y="126.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">ServiceTokenProvider</text>
 <text x="1049.0" y="143.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">POST /token grant_type=client_credentials</text>
 <text x="1049.0" y="159.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">token con azp = orders-worker</text>
 <rect x="890" y="188" width="318" height="72" rx="10" fill="#fdecee" stroke="#c8102e" stroke-width="1.5"/>
-<text x="1049.0" y="210.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">Llama con Bearer a:</text>
-<text x="1049.0" y="227.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">api /internal/v1/stock (reservar, liberar)</text>
-<text x="1049.0" y="243.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">payments gRPC ChargeOrder</text>
+<text x="1049.0" y="210.75" font-size="11.5" font-weight="700" fill="#1d1d1b" text-anchor="middle">Con ese token, por HTTP y gRPC:</text>
+<text x="1049.0" y="227.25" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">reservar, confirmar y liberar stock (api)</text>
+<text x="1049.0" y="243.75" font-size="11.5" font-weight="400" fill="#1d1d1b" text-anchor="middle">cobrar y devolver el cobro (payments)</text>
 <polyline points="890,140 822,140" fill="none" stroke="#2b5ca8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ab)" marker-start="url(#ab)"/>
 <polyline points="1049,176 1049,188" fill="none" stroke="#333333" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="16" y="440" width="1208" height="196" rx="12" fill="#f7f7f5" stroke="#c9c9c0" stroke-width="1.2"/>
