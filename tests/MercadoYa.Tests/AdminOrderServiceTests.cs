@@ -622,7 +622,7 @@ public class AdminOrderServiceTests
 
         var deliver = Svc(repo, stock, refunds).ChangeStatusAsync(o.Id, "Entregado", default);
         Assert.Same(deliver, await Task.WhenAny(deliver, Task.Delay(2000)));   // contesta sin esperar a Inventario
-        Assert.Equal(ChangeStatusOutcome.InvalidTransition, deliver.Result.Outcome);
+        Assert.Equal(ChangeStatusOutcome.InvalidTransition, (await deliver).Outcome);   // ya termino (WhenAny): await no espera
         Assert.False(cancel.IsCompleted);   // y la cancelacion sigue esperando al stock
 
         gate.SetResult();

@@ -3,19 +3,19 @@
 Evidencia de que el sistema cumple los indicadores del acta. Cada fila dice cómo se comprobó y qué resultó.
 El procedimiento de las pruebas de caída está en [pruebas-de-fallo.md](pruebas-de-fallo.md).
 
-**Última verificación desde cero: 09/12/2026** (sección 4.5). Las anteriores fueron el 25/11, el 27/11, el 07/12 y el 08/12.
+**Última verificación desde cero: 12/12/2026** (sección 4.7). Las anteriores fueron el 25/11, el 27/11, el 07/12, el 08/12 y el 09/12.
 
 ## 1. Indicadores
 
 | Indicador | Cómo se verificó | Resultado |
 |---|---|---|
-| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12, tres veces desde cero: con las correcciones de Pedidos, con las de ese día y con el cambio del compose (secciones 4.3 y 4.4), y el 09/12, la prueba final desde cero con el último código (sección 4.5); y los 4 puntos visuales OK en el navegador (sección 3.1) |
+| 100 % de los entregables principales | Checklist E2E (sección 3) | 36 de 36 comprobaciones OK por script (API y base), corrida el 05/12 después de los últimos cambios (reinicio automático de los contenedores, contraseña de RabbitMQ, largos de texto y control del NUL en el catálogo) y otra vez después de las correcciones de la prueba exploratoria del mismo día (sección 4); repetida el 07/12 con la preparación de Payments al arrancar y, el mismo día, desde cero con las últimas correcciones (sección 4.2), y el 08/12, tres veces desde cero: con las correcciones de Pedidos, con las de ese día y con el cambio del compose (secciones 4.3 y 4.4), el 09/12, la prueba final desde cero con el último código (sección 4.5), y el 12/12, otra vez desde cero con la corrección del último hallazgo (sección 4.7); y los 4 puntos visuales OK en el navegador (sección 3.1) |
 | Al menos 20 productos en el catálogo de prueba | Seed de la base al arrancar de cero | 24 productos, 126 categorías |
-| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,2 s** sin límite de red, **1,0 s** en 4G y **2,6 s** en 4G lento (08/12, con las ilustraciones de productos). La API sola: 887 ms recién levantada, 35 ms desde la caché |
+| Catálogo en menos de 3 s | Carga completa de la página en el navegador (sección 1.1) y `GET /api/v1/products` | Mediana **0,3 s** sin límite de red, **1,0 s** en 4G y **2,5 s** en 4G lento (12/12, sistema creado desde cero; el 08/12 había dado 0,2 s, 1,0 s y 2,6 s). La API sola: 887 ms recién levantada, 35 ms desde la caché |
 | Compra en no más de 5 pasos | Recorrido del checkout en el navegador | 5 pasos o menos, comprobado en el navegador (sección 3.1) |
-| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12 y el 08/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
+| 100 % de las funciones admin restringidas al rol admin | `tests/e2e/verificar_permisos.py` contra el sistema levantado (sección 1.2) y `SecurityTests` en `dotnet test` (los 21 endpoints con cada rol) | **11 de 11** endpoints de admin (03/12; repetido el 05/12, el 07/12, el 08/12, el 09/12 y el 12/12): 401 sin token o con token falsificado, 403 para cliente y worker, y solo el admin entra. Los 3 internos solo aceptan al worker |
 | Cobertura de backend ≥ 40 % | `dotnet test` con coverlet y reportgenerator, sin contar el código generado (08/12) | **96,6 %** de líneas y 91,4 % de ramas. Contando el código generado: 78,4 % |
-| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones, revisión final y prueba final (secciones 4.1 a 4.5) | Ninguno crítico. Los veinte hallazgos están resueltos; el último, el de la cancelación cuando Inventario falla después de devolver el cobro, se corrigió el 12/12 (secciones 4 y 4.6) |
+| 0 errores críticos abiertos | Pruebas de fallo, E2E, prueba exploratoria, prueba general, revisión de las correcciones, revisión final, prueba final y regresión con la última corrección (secciones 4.1 a 4.7) | Ninguno crítico. Los veinte hallazgos están resueltos; el último, el de la cancelación cuando Inventario falla después de devolver el cobro, se corrigió el 12/12 (secciones 4 y 4.6) |
 
 ### Cobertura por proyecto (08/12/2026, 807 tests)
 
@@ -48,13 +48,13 @@ Se mide lo que ve el usuario: desde que pide `http://localhost:3000/tienda` hast
 node tests/e2e/medir_carga.mjs
 ```
 
-| Red (perfiles de DevTools) | Mediana 08/12 (sistema creado desde cero) | Mediana 30/11 (con las 12 ilustraciones de la página) | Mediana 26/11 (sin imágenes) | Antes de las mejoras |
-|---|---|---|---|---|
-| Sin límite | 219 ms | 427 ms | 207 ms | 219 ms |
-| 4G (9 Mbps, 60 ms) | 1002 ms | 1047 ms | 989 ms | 1400 ms |
-| 4G lento (1,6 Mbps, 150 ms) | **2587 ms** | 2568 ms | 2270 ms | **4896 ms** (no cumplía) |
+| Red (perfiles de DevTools) | Mediana 12/12 (sistema creado desde cero) | Mediana 08/12 (sistema creado desde cero) | Mediana 30/11 (con las 12 ilustraciones de la página) | Mediana 26/11 (sin imágenes) | Antes de las mejoras |
+|---|---|---|---|---|---|
+| Sin límite | 266 ms | 219 ms | 427 ms | 207 ms | 219 ms |
+| 4G (9 Mbps, 60 ms) | 1027 ms | 1002 ms | 1047 ms | 989 ms | 1400 ms |
+| 4G lento (1,6 Mbps, 150 ms) | **2525 ms** | 2587 ms | 2568 ms | 2270 ms | **4896 ms** (no cumplía) |
 
-Cada fila es la mediana de 5 corridas con la caché vacía y sin sesión (valor "medido por la página"). Las ilustraciones y la tipografía Inter suman unos 300 ms en 4G lento, y el objetivo de 3000 ms se sigue cumpliendo con unos 410 ms de margen. Si se agregan más imágenes o más peso a la portada, hay que volver a medir.
+Cada fila es la mediana de 5 corridas con la caché vacía y sin sesión (valor "medido por la página"). Las ilustraciones y la tipografía Inter suman unos 300 ms en 4G lento, y el objetivo de 3000 ms se sigue cumpliendo con unos 475 ms de margen (12/12). Si se agregan más imágenes o más peso a la portada, hay que volver a medir.
 
 La primera medición mostró dos problemas en redes lentas, que se corrigieron:
 
@@ -101,7 +101,7 @@ Se corrió con un script que inicia sesión igual que la web (Authorization Code
 python tests/e2e/checklist_e2e.py
 ```
 
-Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 09/12/2026, 36 de 36 OK sobre un sistema creado desde cero con el último código, antes y después de probar el modo de respaldo. Las del 07/12 y el 08/12 dieron lo mismo, también sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
+Solo usa Python 3 sin paquetes extra y tarda unos 2 minutos. Crea productos y pedidos de prueba y detiene unos segundos Payments y RabbitMQ (al terminar los vuelve a levantar). Sale con código 1 si alguna comprobación falla. Última corrida: 12/12/2026, 36 de 36 OK sobre un sistema creado desde cero con la corrección del último hallazgo (sección 4.7). La del 09/12 dio lo mismo, antes y después de probar el modo de respaldo. Las del 07/12 y el 08/12 dieron lo mismo, también sobre el sistema reconstruido con `docker compose up -d --build` y los datos de las corridas anteriores. El 05/12, la primera corrida después de reconstruir dio 35 de 36: el punto 14 salió `PagoNoDisponible` por la primera llamada lenta a Payments, corregida el 07/12 (sección 4).
 
 Para repetirla a mano conviene este orden, porque algunos puntos dependen de datos de los anteriores:
 
@@ -231,6 +231,16 @@ Antes, si Inventario fallaba después de que la cancelación devolvió el cobro,
 - **Base de datos:** nueva columna `Order.StockReleasePending` (por defecto `false`), restricción `ck_order_stockpending` (la marca solo puede estar en un pedido Cancelado) e índice parcial `ix_order_stockrelease`. El script se aplicó sobre un PostgreSQL 16 real: se comprobó que la base rechaza la marca en un pedido Confirmado y que la lista y la baja que usa el worker devuelven y limpian solo lo marcado (la baja repetida no afecta ninguna fila).
 - **Tests:** 832 de 832 (`dotnet test`, 59 s), 25 más que antes de la corrección. Los nuevos son: el servicio de cancelación (el pedido ya está confirmado como Cancelado cuando se llama a Inventario; queda con la marca si Inventario falla y sin marca si responde; un segundo admin no espera a Inventario; un pedido Cancelado ya no se entrega ni se devuelve dos veces), el barredor (libera con el motivo `Cancelacion`, no baja la marca si Inventario falla, corta tras tres fallos seguidos) y PostgreSQL real (la restricción, el índice, la lista con tope y orden, y el recorrido completo: cancelar con Inventario caído, marca guardada junto al historial y barredor que la termina cuando vuelve).
 - **Prueba con el sistema levantado (12/12, correcta):** procedimiento en [pruebas-de-fallo.md](pruebas-de-fallo.md), 2.17 (se retiene el producto con un bloqueo en la base para que Inventario no responda). Al cancelar, el pedido quedó `Cancelado` con `StockReleasePending` en `t`; al soltar el bloqueo, el barredor del worker bajó la marca a `f` y el stock del producto subió de 29 a 30.
+
+### 4.7 Regresión desde cero con la corrección (12/12/2026)
+
+Con el código de `dev` en `a386b35` (la corrección de la sección 4.6), en un proyecto de Docker aparte: el esquema cambió y una base ya creada no toma la columna nueva. No apareció ningún hallazgo nuevo.
+
+- **Tests:** 832 de 832 (`dotnet test`, 54 s).
+- **Arranque:** todo sano en unos 50 s, con 24 productos, 126 categorías y ningún pedido. La base nueva tiene la columna `StockReleasePending` (`boolean`, `false` por defecto), la restricción `ck_order_stockpending` y el índice `ix_order_stockrelease`.
+- **Comprobaciones por script:** checklist 36 de 36, colección de Postman 37 de 37, permisos 11 de 11, y contrato OpenAPI e idempotencia OK.
+- **Carga del catálogo:** 0,3 s sin límite de red, 1,0 s en 4G y 2,5 s en 4G lento (segunda corrida; la primera, con la máquina todavía ocupada por el checklist, dio 0,4 s, 1,1 s y 2,5 s).
+- **Cancelar con Inventario sin responder** (prueba 2.17 de [pruebas-de-fallo.md](pruebas-de-fallo.md), por script): con la fila del producto retenida 45 s, la cancelación respondió 200 en 5,1 s con el pedido `Cancelado`. En la base quedaron `StockReleasePending` en `true`, el cobro `Reembolsado` (un solo registro), la reserva `Confirmada` y el stock sin volver, y marcarlo `Entregado` respondió 409. Al soltar el bloqueo, el barredor del worker liberó el stock enseguida: la marca pasó a `false`, el stock subió de 29 a 30 con un solo movimiento `Cancelacion`, la reserva quedó `Liberada`, el cobro no se devolvió de nuevo y el historial terminó en `Cancelado`, firmado por el admin y con el motivo.
 
 ## 5. Nota para demos
 
